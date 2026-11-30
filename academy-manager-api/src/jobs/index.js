@@ -31,6 +31,8 @@ const JOBS_REGISTRY = {
   },
 };
 
+const activeTasks = [];
+
 /**
  * Initializes and schedules background cron tasks.
  * Controlled by the ENABLE_CRON environment variable to prevent duplicate execution across cluster instances.
@@ -46,7 +48,7 @@ export function initJobs() {
   logger.info("[CRON] Initializing scheduled jobs with timezone 'Asia/Karachi'...");
 
   for (const [name, jobConfig] of Object.entries(JOBS_REGISTRY)) {
-    cron.schedule(
+    const task = cron.schedule(
       jobConfig.cronTime,
       async () => {
         logger.info(`[CRON] Triggering scheduled execution for job '${name}'...`);
@@ -60,7 +62,26 @@ export function initJobs() {
         timezone: "Asia/Karachi",
       }
     );
+    activeTasks.push({ name, task });
     logger.info(`[CRON] Scheduled '${name}' (${jobConfig.cronTime}) [Asia/Karachi]`);
+  }
+}
+
+/**
+ * Stops all scheduled cron jobs gracefully on process shutdown.
+ */
+export function stopJobs() {
+  if (activeTasks.length > 0) {
+    logger.info(`[CRON] Stopping ${activeTasks.length} scheduled cron jobs...`);
+    for (const { name, task } of activeTasks) {
+      try {
+        task.stop();
+        logger.info(`[CRON] Stopped job '${name}'.`);
+      } catch (err) {
+        logger.error(`[CRON] Error stopping job '${name}': ${err.message}`);
+      }
+    }
+    activeTasks.length = 0;
   }
 }
 

@@ -4,8 +4,9 @@ import { roleGuard } from "../middleware/roleGuard.js";
 import { validate } from "../middleware/validate.js";
 import {
   createTeacherSchema,
-  updateTeacherSchema,
+  updateTeacherRouteSchema,
 } from "../validators/teacher.validator.js";
+import { idParamSchema } from "../validators/common.validator.js";
 import teacherController from "../controllers/teacher.controller.js";
 
 const router = Router();
@@ -24,6 +25,7 @@ router.get(
 router.get(
   "/:id",
   roleGuard("owner", "staff"),
+  validate(idParamSchema),
   teacherController.getTeacherById
 );
 
@@ -39,13 +41,13 @@ router.post(
 router.put(
   "/:id",
   roleGuard("owner", "staff"),
-  validate(updateTeacherSchema),
+  validate(updateTeacherRouteSchema),
   teacherController.updateTeacher
 );
 router.patch(
   "/:id",
   roleGuard("owner", "staff"),
-  validate(updateTeacherSchema),
+  validate(updateTeacherRouteSchema),
   teacherController.updateTeacher
 );
 
@@ -53,6 +55,7 @@ router.patch(
 router.delete(
   "/:id",
   roleGuard("owner", "staff"),
+  validate(idParamSchema),
   teacherController.deleteTeacher
 );
 

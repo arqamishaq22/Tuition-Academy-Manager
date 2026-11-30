@@ -3,10 +3,9 @@ import ApiError from "../utils/ApiError.js";
 import { assertParentOwnsStudent } from "../utils/parent.security.js";
 import {
   getCurrentYearMonthKarachi,
-  getTodayDateKarachi,
   calculateAttendancePercentage,
 } from "../utils/attendance.js";
-import { calculateFeeStatus, calculateBalance, getMonthName } from "../utils/fee.js";
+import { calculateFeeStatus, getMonthName } from "../utils/fee.js";
 import { calculatePercentage, calculateGrade, isSubjectPassed } from "../utils/grade.js";
 import { formatPakistaniPhone } from "../utils/phone.js";
 
@@ -379,7 +378,6 @@ export async function getChildAttendance(parentId, studentId, academyId, filters
 export async function getChildFees(parentId, studentId, academyId) {
   const student = await assertParentOwnsStudent(parentId, studentId, academyId);
   const { year: curYear, month: curMonth } = getCurrentYearMonthKarachi();
-  const todayStr = getTodayDateKarachi();
 
   // 1. Fetch all fees
   const feeRows = await query(
@@ -445,6 +443,7 @@ export async function getChildFees(parentId, studentId, academyId) {
     }
 
     return {
+      id: f.id,
       feeId: f.id,
       month: f.month,
       monthName: getMonthName(f.month),

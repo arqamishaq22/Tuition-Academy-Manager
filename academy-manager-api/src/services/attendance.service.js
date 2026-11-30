@@ -24,6 +24,20 @@ async function verifyClassAccess(academyId, classId, user) {
   }
 
   if (user.role === "teacher") {
+    if (user.teacherScope) {
+      if (!user.teacherScope.classIds.includes(Number(classId))) {
+        throw ApiError.notFound("Class record not found or not assigned to you.");
+      }
+      const cls = await query(
+        `SELECT id, name, days_of_week FROM classes WHERE id = :classId AND academy_id = :academyId AND deleted_at IS NULL LIMIT 1`,
+        { classId, academyId }
+      );
+      if (!cls || cls.length === 0) {
+        throw ApiError.notFound("Class record not found.");
+      }
+      return cls[0];
+    }
+
     const teachers = await query(
       `SELECT id FROM teachers WHERE user_id = :userId AND academy_id = :academyId AND is_active = TRUE LIMIT 1`,
       { userId: user.id, academyId }
@@ -88,10 +102,15 @@ export async function getClassAttendance(academyId, classId, dateStr = null, use
 
   const students = await query(
     `SELECT 
+       s.id AS id,
        s.id AS student_id,
+       s.id AS studentId,
        s.roll_no,
+       s.roll_no AS rollNo,
+       s.name,
        s.name AS student_name,
        s.father_name,
+       s.father_name AS fatherName,
        s.gender,
        s.photo_url,
        s.admission_date,

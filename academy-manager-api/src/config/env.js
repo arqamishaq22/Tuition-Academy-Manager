@@ -5,7 +5,8 @@ import { fileURLToPath } from "url";
 
 // Load environment variables from .env file
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, "../../.env") });
+const envFile = process.env.NODE_ENV === "test" ? ".env.test" : ".env";
+dotenv.config({ path: path.resolve(__dirname, `../../${envFile}`) });
 
 /**
  * Zod Schema to validate all required and optional environment variables at startup.
@@ -43,6 +44,12 @@ const envSchema = z.object({
     .string()
     .default("false")
     .transform((val) => val === "true"),
+  COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).optional(),
+  ENABLE_SWAGGER: z
+    .string()
+    .default("false")
+    .transform((val) => val === "true"),
+  RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().positive().default(300),
 });
 
 // Parse and validate current process.env

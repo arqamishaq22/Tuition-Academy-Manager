@@ -1,13 +1,15 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { roleGuard } from "../middleware/roleGuard.js";
+import { attachTeacherScope } from "../middleware/attachTeacherScope.js";
 import { validate } from "../middleware/validate.js";
 import {
   createClassSchema,
-  updateClassSchema,
-  assignSubjectSchema,
+  updateClassRouteSchema,
+  assignSubjectRouteSchema,
   createSubjectSchema,
 } from "../validators/class.validator.js";
+import { idParamSchema, classSubjectParamSchema } from "../validators/common.validator.js";
 import classController from "../controllers/class.controller.js";
 
 const router = Router();
@@ -19,6 +21,7 @@ router.use(authenticate);
 router.get(
   "/subjects",
   roleGuard("owner", "staff", "teacher"),
+  attachTeacherScope(),
   classController.getSubjects
 );
 router.post(
@@ -32,6 +35,7 @@ router.post(
 router.get(
   "/",
   roleGuard("owner", "staff", "teacher"),
+  attachTeacherScope(),
   classController.getAllClasses
 );
 
@@ -39,6 +43,8 @@ router.get(
 router.get(
   "/:id",
   roleGuard("owner", "staff", "teacher"),
+  attachTeacherScope(),
+  validate(idParamSchema),
   classController.getClassById
 );
 
@@ -54,13 +60,13 @@ router.post(
 router.put(
   "/:id",
   roleGuard("owner", "staff"),
-  validate(updateClassSchema),
+  validate(updateClassRouteSchema),
   classController.updateClass
 );
 router.patch(
   "/:id",
   roleGuard("owner", "staff"),
-  validate(updateClassSchema),
+  validate(updateClassRouteSchema),
   classController.updateClass
 );
 
@@ -68,6 +74,7 @@ router.patch(
 router.delete(
   "/:id",
   roleGuard("owner", "staff"),
+  validate(idParamSchema),
   classController.deleteClass
 );
 
@@ -75,7 +82,7 @@ router.delete(
 router.post(
   "/:id/subjects",
   roleGuard("owner", "staff"),
-  validate(assignSubjectSchema),
+  validate(assignSubjectRouteSchema),
   classController.assignSubject
 );
 
@@ -83,6 +90,7 @@ router.post(
 router.delete(
   "/:id/subjects/:subjectId",
   roleGuard("owner", "staff"),
+  validate(classSubjectParamSchema),
   classController.removeSubject
 );
 

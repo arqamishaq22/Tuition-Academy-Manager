@@ -4,13 +4,14 @@ import { getPagination } from "../utils/pagination.js";
 import classService from "../services/class.service.js";
 
 export const getAllClasses = asyncHandler(async (req, res) => {
-  const { page, limit, offset, formatMeta } = getPagination(req, 10);
+  const { limit, offset, formatMeta } = getPagination(req, 10);
   const { q } = req.query;
 
   const { classes, total } = await classService.getAllClasses(
     req.user.academyId,
     { q, limit, offset },
-    req.user
+    req.user,
+    req.teacherScope
   );
 
   return sendSuccess(res, classes, formatMeta(total));
@@ -20,7 +21,8 @@ export const getClassById = asyncHandler(async (req, res) => {
   const cls = await classService.getClassById(
     req.user.academyId,
     req.params.id,
-    req.user
+    req.user,
+    req.teacherScope
   );
   return sendSuccess(res, cls);
 });
@@ -78,7 +80,7 @@ export const removeSubject = asyncHandler(async (req, res) => {
 });
 
 export const getSubjects = asyncHandler(async (req, res) => {
-  const subjects = await classService.getAcademySubjects(req.user.academyId);
+  const subjects = await classService.getAcademySubjects(req.user.academyId, req.teacherScope);
   return sendSuccess(res, subjects);
 });
 

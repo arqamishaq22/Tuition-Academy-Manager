@@ -1,9 +1,9 @@
-import { query, withTransaction } from "../config/db.js";
+import { query } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import messagingService from "./messaging/index.js";
-import { getMonthName, calculateFeeStatus, calculateBalance } from "../utils/fee.js";
+import { getMonthName, calculateFeeStatus } from "../utils/fee.js";
 import { formatPakistaniPhone, toInternationalPakistaniPhone } from "../utils/phone.js";
-import { getTodayDateKarachi, getCurrentYearMonthKarachi } from "../utils/attendance.js";
+import { getTodayDateKarachi } from "../utils/attendance.js";
 import { calculatePercentage, calculateGrade, isSubjectPassed } from "../utils/grade.js";
 
 /**

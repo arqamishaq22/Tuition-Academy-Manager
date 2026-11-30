@@ -1,6 +1,9 @@
 import { Plus_Jakarta_Sans, Inter } from "next/font/google";
 import "./globals.css";
 import ThemeProvider from "@/components/ThemeProvider";
+import { ToastProvider } from "@/context/ToastContext";
+import { AuthProvider } from "@/context/AuthContext";
+import PageTitleManager from "@/components/layout/PageTitleManager";
 
 // Headings font: Plus Jakarta Sans (500, 600, 700, 800)
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -37,7 +40,12 @@ export default function RootLayout({ children }) {
       <body className="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-[#0B1020] dark:text-slate-100 font-body">
         {/* ThemeProvider from next-themes enables light/dark mode */}
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-          {children}
+          <ToastProvider>
+            <AuthProvider>
+              <PageTitleManager />
+              {children}
+            </AuthProvider>
+          </ToastProvider>
         </ThemeProvider>
       </body>
     </html>

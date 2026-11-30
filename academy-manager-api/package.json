@@ -7,6 +7,9 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
+    "migrate": "node scripts/migrate.js",
+    "backup": "node scripts/backup.js",
+    "test": "node --test tests/automated.test.js",
     "test:auth": "node tests/auth.test.js",
     "test:modules": "node tests/modules.test.js",
     "test:attendance": "node tests/attendance.test.js",
@@ -16,6 +19,7 @@
     "test:analytics": "node tests/dashboard_reports.test.js",
     "test:portal": "node tests/parent_notices_settings.test.js",
     "test:reminders": "node tests/reminders_jobs_storage.test.js",
+    "test:teachers": "node tests/teacher_scope.test.js",
     "test:all": "node tests/auth.test.js && node tests/modules.test.js && node tests/attendance.test.js && node tests/fee.test.js && node tests/exam.test.js && node tests/dashboard_reports.test.js && node tests/parent_notices_settings.test.js && node tests/reminders_jobs_storage.test.js"
   },
   "dependencies": {
@@ -32,10 +36,15 @@
     "multer": "^1.4.5-lts.1",
     "mysql2": "^3.12.0",
     "node-cron": "^3.0.3",
-    "uuid": "^11.1.0",
+    "swagger-ui-express": "^5.0.1",
+    "uuid": "^14.0.3",
+    "yamljs": "^0.3.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "nodemon": "^3.1.9"
+    "eslint": "^10.14.0",
+    "nodemon": "^3.1.9",
+    "prettier": "^3.9.10",
+    "supertest": "^7.3.2"
   }
 }

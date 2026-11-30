@@ -276,8 +276,6 @@ export async function getFeeSummary(academyId, { month, year }) {
     total: rows.length,
   };
 
-  const todayStr = getTodayDateKarachi();
-
   for (const r of rows) {
     const totalPayable = (Number(r.amount) || 0) + (Number(r.late_fee) || 0);
     const paid = Number(r.paid_amount) || 0;
@@ -451,7 +449,7 @@ export async function collectPayment(academyId, userId, data) {
   const { feeId, studentId, month, year, amount, method = "cash", paidOn, note } = data;
   const paymentDate = paidOn || getTodayDateKarachi();
 
-  return await withTransaction(async (conn) => {
+  const result = await withTransaction(async (conn) => {
     // ------------------------------------------------------------------------
     // CASE 1: Single fee payment by feeId or (studentId + month + year)
     // ------------------------------------------------------------------------
@@ -521,8 +519,8 @@ export async function collectPayment(academyId, userId, data) {
       const newStatus = calculateFeeStatus(fee.amount, newPaid, fee.late_fee, fee.due_date);
 
       await conn.query(
-        `UPDATE fees SET paid_amount = :newPaid, status = :newStatus WHERE id = :feeId`,
-        { newPaid, newStatus, feeId: fee.id }
+        `UPDATE fees SET paid_amount = :newPaid, status = :newStatus WHERE id = :feeId AND academy_id = :academyId`,
+        { newPaid, newStatus, feeId: fee.id, academyId }
       );
 
       // Audit log entry
@@ -632,8 +630,8 @@ export async function collectPayment(academyId, userId, data) {
         const newStatus = calculateFeeStatus(fee.amount, newPaid, fee.late_fee, fee.due_date);
 
         await conn.query(
-          `UPDATE fees SET paid_amount = :newPaid, status = :newStatus WHERE id = :feeId`,
-          { newPaid, newStatus, feeId: fee.id }
+          `UPDATE fees SET paid_amount = :newPaid, status = :newStatus WHERE id = :feeId AND academy_id = :academyId`,
+          { newPaid, newStatus, feeId: fee.id, academyId }
         );
 
         await conn.query(
@@ -902,7 +900,7 @@ export async function getReceiptDetails(academyId, paymentId) {
  * @returns {Promise<object>}
  */
 export async function reversePayment(academyId, userId, paymentId, reason) {
-  return await withTransaction(async (conn) => {
+  const result = await withTransaction(async (conn) => {
     // 1. Lock payment row
     const [paymentRows] = await conn.query(
       `SELECT * FROM payments WHERE id = :paymentId AND academy_id = :academyId FOR UPDATE`,
@@ -930,12 +928,15 @@ export async function reversePayment(academyId, userId, paymentId, reason) {
     const newStatus = calculateFeeStatus(fee.amount, newPaid, fee.late_fee, fee.due_date);
 
     await conn.query(
-      `UPDATE fees SET paid_amount = :newPaid, status = :newStatus WHERE id = :feeId`,
-      { newPaid, newStatus, feeId: fee.id }
+      `UPDATE fees SET paid_amount = :newPaid, status = :newStatus WHERE id = :feeId AND academy_id = :academyId`,
+      { newPaid, newStatus, feeId: fee.id, academyId }
     );
 
     // 4. Delete payment row
-    await conn.query(`DELETE FROM payments WHERE id = :paymentId`, { paymentId });
+    await conn.query(
+      `DELETE FROM payments WHERE id = :paymentId AND academy_id = :academyId`,
+      { paymentId, academyId }
+    );
 
     // 5. Insert activity log
     await conn.query(
@@ -988,7 +989,7 @@ export async function reversePayment(academyId, userId, paymentId, reason) {
  * @returns {Promise<object>}
  */
 export async function adjustFee(academyId, userId, feeId, adjustments) {
-  return await withTransaction(async (conn) => {
+  const result = await withTransaction(async (conn) => {
     // 1. Lock fee row
     const [feeRows] = await conn.query(
       `SELECT * FROM fees WHERE id = :feeId AND academy_id = :academyId FOR UPDATE`,
@@ -1026,8 +1027,8 @@ export async function adjustFee(academyId, userId, feeId, adjustments) {
     await conn.query(
       `UPDATE fees 
        SET amount = :newAmount, late_fee = :newLateFee, due_date = :newDueDate, status = :newStatus
-       WHERE id = :feeId`,
-      { newAmount, newLateFee, newDueDate, newStatus, feeId: fee.id }
+       WHERE id = :feeId AND academy_id = :academyId`,
+      { newAmount, newLateFee, newDueDate, newStatus, feeId: fee.id, academyId }
     );
 
     // 5. Activity log
@@ -1324,7 +1325,7 @@ export async function getFeeStructure(academyId) {
  * @returns {Promise<object>}
  */
 export async function updateFeeStructure(academyId, userId, { updates, applyToActiveStudents, fromMonth, fromYear }) {
-  return await withTransaction(async (conn) => {
+  const result = await withTransaction(async (conn) => {
     for (const update of updates) {
       // 1. Update class monthly fee
       await conn.query(

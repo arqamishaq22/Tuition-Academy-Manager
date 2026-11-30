@@ -5,22 +5,27 @@ import env from "../config/env.js";
 
 /**
  * Helper to set HttpOnly Refresh Token Cookie according to requirements:
- * httpOnly: true, sameSite: 'lax', secure: env.COOKIE_SECURE, path: '/api/v1/auth', maxAge: 7 days.
+ * httpOnly: true, secure: env.COOKIE_SECURE, sameSite: 'none' or 'lax', path: '/api/v1/auth', maxAge: 7 days.
  */
-function setRefreshCookie(res, refreshToken) {
-  res.cookie("refreshToken", refreshToken, {
+function getCookieOptions() {
+  const sameSite = env.COOKIE_SAME_SITE || (env.COOKIE_SECURE ? "none" : "lax");
+  return {
     httpOnly: true,
     secure: env.COOKIE_SECURE,
-    sameSite: "lax",
+    sameSite,
     path: "/api/v1/auth",
+  };
+}
+
+function setRefreshCookie(res, refreshToken) {
+  res.cookie("refreshToken", refreshToken, {
+    ...getCookieOptions(),
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in milliseconds
   });
 }
 
 function clearRefreshCookie(res) {
-  res.clearCookie("refreshToken", {
-    path: "/api/v1/auth",
-  });
+  res.clearCookie("refreshToken", getCookieOptions());
 }
 
 export const signup = asyncHandler(async (req, res) => {
@@ -87,7 +92,9 @@ export const refreshToken = asyncHandler(async (req, res) => {
 
 export const logout = asyncHandler(async (req, res) => {
   const token = req.cookies?.refreshToken || req.body?.refreshToken;
-  const result = await authService.logout(token, req.user?.id, req.user?.academyId);
+  const userAgent = req.headers["user-agent"] || null;
+  const ip = req.ip || req.connection.remoteAddress || null;
+  const result = await authService.logout(token, req.user?.id, req.user?.academyId, userAgent, ip);
   clearRefreshCookie(res);
 
   return sendSuccess(res, result);

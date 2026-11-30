@@ -1,4 +1,4 @@
-import { query, withTransaction } from "../config/db.js";
+import { query } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 
 /**
@@ -15,11 +15,19 @@ async function getTeacherIdForUser(academyId, userId) {
 // ============================================================================
 // 1. GET ALL CLASSES
 // ============================================================================
-export async function getAllClasses(academyId, options = {}, user = null) {
+export async function getAllClasses(academyId, options = {}, user = null, teacherScope = null) {
   const { q, limit = 10, offset = 0 } = options;
 
+  let assignedClassIds = null;
   let teacherId = null;
-  if (user && user.role === "teacher") {
+
+  if (teacherScope) {
+    assignedClassIds = teacherScope.classIds;
+    teacherId = teacherScope.teacherId;
+    if (assignedClassIds.length === 0) {
+      return { classes: [], total: 0 };
+    }
+  } else if (user && user.role === "teacher") {
     teacherId = await getTeacherIdForUser(academyId, user.id);
     if (!teacherId) {
       return { classes: [], total: 0 };
@@ -29,7 +37,9 @@ export async function getAllClasses(academyId, options = {}, user = null) {
   const whereClauses = ["c.academy_id = :academyId", "c.deleted_at IS NULL"];
   const params = { academyId };
 
-  if (teacherId) {
+  if (assignedClassIds) {
+    whereClauses.push(`c.id IN (${assignedClassIds.join(",")})`);
+  } else if (teacherId) {
     whereClauses.push(
       "(c.teacher_id = :teacherId OR c.id IN (SELECT class_id FROM class_subjects WHERE teacher_id = :teacherId))"
     );
@@ -53,18 +63,28 @@ export async function getAllClasses(academyId, options = {}, user = null) {
     SELECT 
       c.id,
       c.academy_id,
+      c.academy_id AS academyId,
       c.name,
       c.section,
       c.timing_start,
+      c.timing_start AS timingStart,
       c.timing_end,
+      c.timing_end AS timingEnd,
       c.days_of_week,
+      c.days_of_week AS daysOfWeek,
       c.monthly_fee,
+      c.monthly_fee AS monthlyFee,
       c.capacity,
       c.is_active,
+      c.is_active AS isActive,
       c.created_at,
+      c.created_at AS createdAt,
       t.id AS teacher_id,
+      t.id AS teacherId,
       t.name AS teacher_name,
+      t.name AS teacherName,
       COALESCE(sc.student_count, 0) AS student_count,
+      COALESCE(sc.student_count, 0) AS totalStudents,
       COALESCE(today_att.today_attendance_pct, 0) AS today_attendance_pct,
       COALESCE(month_att.monthly_attendance_pct, 0) AS monthly_attendance_pct
     FROM classes c
@@ -109,13 +129,14 @@ export async function getAllClasses(academyId, options = {}, user = null) {
 // ============================================================================
 // 2. GET CLASS BY ID
 // ============================================================================
-export async function getClassById(academyId, classId, user = null) {
-  let teacherId = null;
-  if (user && user.role === "teacher") {
+export async function getClassById(academyId, classId, user = null, teacherScope = null) {
+  let teacherId = teacherScope?.teacherId || null;
+  if (!teacherId && user && user.role === "teacher") {
     teacherId = await getTeacherIdForUser(academyId, user.id);
-    if (!teacherId) {
-      throw ApiError.notFound("Class not found or not assigned to you.");
-    }
+  }
+
+  if (teacherScope && !teacherScope.classIds.includes(Number(classId))) {
+    throw ApiError.notFound("Class record not found.");
   }
 
   let sql = `
@@ -151,8 +172,9 @@ export async function getClassById(academyId, classId, user = null) {
   );
 
   // 2. Fetch Subjects and assigned Teachers
-  const subjects = await query(
-    `SELECT 
+  // Rule: in each class show only the subjects this teacher teaches, not other teachers' subjects
+  let subjectSql = `
+    SELECT 
        s.id AS subject_id,
        s.name AS subject_name,
        t.id AS teacher_id,
@@ -162,9 +184,15 @@ export async function getClassById(academyId, classId, user = null) {
      JOIN subjects s ON cs.subject_id = s.id
      LEFT JOIN teachers t ON cs.teacher_id = t.id
      WHERE cs.class_id = :classId
-     ORDER BY s.name ASC`,
-    { classId }
-  );
+  `;
+  const subjectParams = { classId };
+  if (teacherId) {
+    subjectSql += ` AND cs.teacher_id = :teacherId`;
+    subjectParams.teacherId = teacherId;
+  }
+  subjectSql += ` ORDER BY s.name ASC`;
+
+  const subjects = await query(subjectSql, subjectParams);
 
   return {
     ...cls,
@@ -395,7 +423,17 @@ export async function removeSubject(academyId, classId, subjectId, currentUserId
 // ============================================================================
 // 7. ACADEMY SUBJECTS (List & Create)
 // ============================================================================
-export async function getAcademySubjects(academyId) {
+export async function getAcademySubjects(academyId, teacherScope = null) {
+  if (teacherScope) {
+    if (!teacherScope.subjectIds || teacherScope.subjectIds.length === 0) {
+      return [];
+    }
+    return await query(
+      `SELECT id, name, created_at FROM subjects WHERE academy_id = :academyId AND id IN (${teacherScope.subjectIds.join(",")}) ORDER BY name ASC`,
+      { academyId }
+    );
+  }
+
   return await query(
     `SELECT id, name, created_at FROM subjects WHERE academy_id = :academyId ORDER BY name ASC`,
     { academyId }

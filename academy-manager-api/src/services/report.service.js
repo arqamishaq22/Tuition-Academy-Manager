@@ -5,8 +5,8 @@ import {
   getCurrentYearMonthKarachi,
   calculateAttendancePercentage,
 } from "../utils/attendance.js";
-import { getMonthName, calculateFeeStatus, calculateBalance } from "../utils/fee.js";
-import { calculatePercentage, calculateGrade, isSubjectPassed } from "../utils/grade.js";
+import { getMonthName } from "../utils/fee.js";
+import { calculatePercentage } from "../utils/grade.js";
 import { getLastNMonths } from "../utils/dashboard.js";
 
 /**
@@ -727,7 +727,7 @@ export async function getIncomeVsSalaryReport(academyId, filters) {
  * @returns {Promise<object>}
  */
 export async function getClassPerformanceReport(academyId, filters) {
-  const { examId, classId, format = "json" } = filters;
+  const { examId, format = "json" } = filters;
 
   let targetExamId = examId;
   if (!targetExamId) {

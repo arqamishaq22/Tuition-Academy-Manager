@@ -46,7 +46,7 @@ export async function getNoticesList(academyId, filters, user) {
 
   // Role visibility for teachers
   if (user.role === "teacher") {
-    const assignedClassIds = await getTeacherAssignedClassIds(academyId, user.id);
+    const assignedClassIds = user.teacherScope?.classIds || await getTeacherAssignedClassIds(academyId, user.id);
     const classFilter = assignedClassIds.length > 0
       ? `OR (n.audience = 'class' AND n.class_id IN (${assignedClassIds.join(",")}))`
       : "";
@@ -179,7 +179,7 @@ export async function getNoticeById(academyId, noticeId, user) {
 
   // Role access check for teacher
   if (user.role === "teacher") {
-    const assigned = await getTeacherAssignedClassIds(academyId, user.id);
+    const assigned = user.teacherScope?.classIds || await getTeacherAssignedClassIds(academyId, user.id);
     const isAuthor = Number(n.author_id) === Number(user.id);
     const isGeneral = ["all", "teachers"].includes(n.audience);
     const isAssignedClass = n.audience === "class" && assigned.includes(n.class_id);

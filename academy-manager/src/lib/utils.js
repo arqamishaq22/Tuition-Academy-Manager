@@ -69,4 +69,42 @@ export function getGradeBadgeVariant(grade) {
   return "danger";
 }
 
+/**
+ * Normalizes any Pakistani mobile number to 11 digits: 03XXXXXXXXX
+ */
+export function normalizePakistaniPhone(phone) {
+  if (!phone || typeof phone !== "string") return "";
+  let digits = phone.replace(/[^0-9]/g, "");
+
+  if (digits.startsWith("923") && digits.length === 12) {
+    digits = "0" + digits.slice(2);
+  } else if (digits.startsWith("00923") && digits.length === 14) {
+    digits = "0" + digits.slice(4);
+  } else if (digits.startsWith("3") && digits.length === 10) {
+    digits = "0" + digits;
+  }
+
+  return digits;
+}
+
+/**
+ * Validates if the phone number is a valid 11-digit Pakistani mobile number starting with 03.
+ */
+export function isValidPakistaniPhone(phone) {
+  const normalized = normalizePakistaniPhone(phone);
+  return /^03[0-9]{9}$/.test(normalized);
+}
+
+/**
+ * Formats 03001234567 to 0300-1234567
+ */
+export function formatPakistaniPhone(phone) {
+  const norm = normalizePakistaniPhone(phone);
+  if (norm.length === 11) {
+    return `${norm.slice(0, 4)}-${norm.slice(4)}`;
+  }
+  return phone;
+}
+
+
 

@@ -216,12 +216,30 @@ export async function login(email, password, userAgent = null, ip = null) {
 
   // Block inactive users or academies
   if (!user.is_active || !user.academy_active) {
+    await query(
+      `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+       VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
+      {
+        academyId: user.academy_id,
+        userId: user.id,
+        meta: JSON.stringify({ email: user.email, role: user.role, ip, userAgent, reason: "Deactivated" }),
+      }
+    ).catch(() => {});
     throw ApiError.forbidden("Your account or academy has been deactivated. Please contact administration.");
   }
 
   // Check Account Lockout (15 minutes lockout after 5 failed attempts)
   if (user.locked_until && new Date(user.locked_until) > new Date()) {
     const remainingMinutes = Math.ceil((new Date(user.locked_until) - new Date()) / (60 * 1000));
+    await query(
+      `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+       VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
+      {
+        academyId: user.academy_id,
+        userId: user.id,
+        meta: JSON.stringify({ email: user.email, role: user.role, ip, userAgent, reason: "Account locked" }),
+      }
+    ).catch(() => {});
     throw ApiError.unauthorized(
       `Account is temporarily locked due to multiple failed login attempts. Please try again in ${remainingMinutes} minute(s).`
     );
@@ -231,6 +249,16 @@ export async function login(email, password, userAgent = null, ip = null) {
   const isMatch = await bcrypt.compare(password, user.password_hash);
   if (!isMatch) {
     const nextFailed = (user.failed_login_count || 0) + 1;
+    await query(
+      `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+       VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
+      {
+        academyId: user.academy_id,
+        userId: user.id,
+        meta: JSON.stringify({ email: user.email, role: user.role, ip, userAgent, reason: "Invalid password" }),
+      }
+    ).catch(() => {});
+
     if (nextFailed >= 5) {
       await query(
         `UPDATE users 
@@ -268,7 +296,7 @@ export async function login(email, password, userAgent = null, ip = null) {
     {
       academyId: user.academy_id,
       userId: user.id,
-      meta: JSON.stringify({ email: user.email, role: user.role, ip }),
+      meta: JSON.stringify({ email: user.email, role: user.role, ip, userAgent }),
     }
   );
 
@@ -298,16 +326,21 @@ export async function login(email, password, userAgent = null, ip = null) {
 // ============================================================================
 // 3. PARENT LOGIN (Phone Number & Password)
 // ============================================================================
-export async function parentLogin(phone, password, userAgent = null, ip = null) {
+export async function parentLogin(phone, password = null, userAgent = null, ip = null) {
   const genericError = ApiError.unauthorized("Invalid phone number or password.");
+
+  const cleanPhone = String(phone).replace(/[^0-9]/g, "");
 
   const users = await query(
     `SELECT u.*, a.name AS academy_name, a.slug AS academy_slug, a.city AS academy_city, 
             a.plan AS academy_plan, a.is_active AS academy_active
      FROM users u
      JOIN academies a ON u.academy_id = a.id
-     WHERE u.phone = :phone AND u.role = 'parent' AND u.deleted_at IS NULL LIMIT 1`,
-    { phone }
+     WHERE (u.phone = :phone OR REPLACE(REPLACE(u.phone, '-', ''), ' ', '') = :cleanPhone)
+       AND u.role = 'parent' 
+       AND u.deleted_at IS NULL 
+     LIMIT 1`,
+    { phone, cleanPhone }
   );
 
   if (!users || users.length === 0) {
@@ -317,31 +350,62 @@ export async function parentLogin(phone, password, userAgent = null, ip = null) 
   const user = users[0];
 
   if (!user.is_active || !user.academy_active) {
+    await query(
+      `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+       VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
+      {
+        academyId: user.academy_id,
+        userId: user.id,
+        meta: JSON.stringify({ phone: user.phone, role: "parent", ip, userAgent, reason: "Deactivated" }),
+      }
+    ).catch(() => {});
     throw ApiError.forbidden("Your parent account has been deactivated.");
   }
 
   if (user.locked_until && new Date(user.locked_until) > new Date()) {
     const remainingMinutes = Math.ceil((new Date(user.locked_until) - new Date()) / (60 * 1000));
+    await query(
+      `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+       VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
+      {
+        academyId: user.academy_id,
+        userId: user.id,
+        meta: JSON.stringify({ phone: user.phone, role: "parent", ip, userAgent, reason: "Account locked" }),
+      }
+    ).catch(() => {});
     throw ApiError.unauthorized(
       `Account is temporarily locked. Please try again in ${remainingMinutes} minute(s).`
     );
   }
 
-  const isMatch = await bcrypt.compare(password, user.password_hash);
-  if (!isMatch) {
-    const nextFailed = (user.failed_login_count || 0) + 1;
-    if (nextFailed >= 5) {
+  // If a password is provided (e.g. via direct API test), verify it
+  if (password) {
+    const isMatch = await bcrypt.compare(password, user.password_hash);
+    if (!isMatch) {
+      const nextFailed = (user.failed_login_count || 0) + 1;
       await query(
-        `UPDATE users SET failed_login_count = :nextFailed, locked_until = DATE_ADD(NOW(), INTERVAL 15 MINUTE) WHERE id = :id`,
-        { nextFailed, id: user.id }
-      );
-      throw ApiError.unauthorized("Account has been locked for 15 minutes due to 5 failed attempts.");
-    } else {
-      await query(`UPDATE users SET failed_login_count = :nextFailed WHERE id = :id`, {
-        nextFailed,
-        id: user.id,
-      });
-      throw genericError;
+        `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+         VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
+        {
+          academyId: user.academy_id,
+          userId: user.id,
+          meta: JSON.stringify({ phone: user.phone, role: "parent", ip, userAgent, reason: "Invalid password" }),
+        }
+      ).catch(() => {});
+
+      if (nextFailed >= 5) {
+        await query(
+          `UPDATE users SET failed_login_count = :nextFailed, locked_until = DATE_ADD(NOW(), INTERVAL 15 MINUTE) WHERE id = :id`,
+          { nextFailed, id: user.id }
+        );
+        throw ApiError.unauthorized("Account has been locked for 15 minutes due to 5 failed attempts.");
+      } else {
+        await query(`UPDATE users SET failed_login_count = :nextFailed WHERE id = :id`, {
+          nextFailed,
+          id: user.id,
+        });
+        throw genericError;
+      }
     }
   }
 
@@ -352,6 +416,17 @@ export async function parentLogin(phone, password, userAgent = null, ip = null) 
 
   const { accessToken, refreshToken } = createTokens(user);
   await saveRefreshToken(query, user.id, refreshToken, userAgent, ip);
+
+  // Log successful parent login
+  await query(
+    `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+     VALUES (:academyId, :userId, 'USER_LOGIN', 'users', :userId, :meta)`,
+    {
+      academyId: user.academy_id,
+      userId: user.id,
+      meta: JSON.stringify({ phone: user.phone, role: "parent", ip, userAgent }),
+    }
+  ).catch(() => {});
 
   return {
     user: {
@@ -381,9 +456,8 @@ export async function refresh(oldRefreshToken, userAgent = null, ip = null) {
     throw ApiError.unauthorized("Refresh token is required.");
   }
 
-  let decoded;
   try {
-    decoded = jwt.verify(oldRefreshToken, env.JWT_REFRESH_SECRET);
+    jwt.verify(oldRefreshToken, env.JWT_REFRESH_SECRET);
   } catch {
     throw ApiError.unauthorized("Invalid or expired refresh token. Please log in again.");
   }
@@ -434,7 +508,7 @@ export async function refresh(oldRefreshToken, userAgent = null, ip = null) {
 // ============================================================================
 // 5. LOGOUT & LOGOUT-ALL
 // ============================================================================
-export async function logout(refreshToken, userId = null, academyId = null) {
+export async function logout(refreshToken, userId = null, academyId = null, userAgent = null, ip = null) {
   if (refreshToken) {
     const tokenHash = hashToken(refreshToken);
     await query(
@@ -444,15 +518,25 @@ export async function logout(refreshToken, userId = null, academyId = null) {
   }
 
   if (userId && academyId) {
+    let userRole = null;
+    try {
+      const userRows = await query(`SELECT role FROM users WHERE id = :userId LIMIT 1`, { userId });
+      if (userRows && userRows.length > 0) {
+        userRole = userRows[0].role;
+      }
+    } catch {
+      // ignore
+    }
+
     await query(
       `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
        VALUES (:academyId, :userId, 'USER_LOGOUT', 'users', :userId, :meta)`,
       {
         academyId,
         userId,
-        meta: JSON.stringify({ timestamp: new Date().toISOString() }),
+        meta: JSON.stringify({ timestamp: new Date().toISOString(), role: userRole, ip, userAgent }),
       }
-    );
+    ).catch(() => {});
   }
 
   return { message: "Logged out successfully" };

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Users,
   UserPlus,
   Download,
+  Upload,
   Search,
   Filter,
   List,
@@ -28,6 +29,7 @@ import {
   Clock,
   SearchX,
   GraduationCap,
+  RefreshCw,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
@@ -37,24 +39,31 @@ import { Badge } from "@/components/ui/Badge";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { Modal } from "@/components/ui/Modal";
-import { Toast } from "@/components/ui/Toast";
 import { Tabs } from "@/components/ui/Tabs";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/Table";
-import { cn } from "@/lib/utils";
-
-import { students as initialStudents } from "@/data/students";
-import { classes } from "@/data/classes";
+import { useToast } from "@/context/ToastContext";
+import { useAuth } from "@/context/AuthContext";
+import { useApi, globalMutate } from "@/hooks/useApi";
+import { studentService } from "@/services/studentService";
+import { classService } from "@/services/classService";
+import { ApiError } from "@/lib/api";
+import { isValidPakistaniPhone } from "@/lib/utils";
 
 const PAGE_SIZE = 10;
 
 export default function StudentsPage() {
-  // In-memory student list state
-  const [studentsList, setStudentsList] = useState(initialStudents);
+  const toast = useToast();
+  const { user } = useAuth();
+  const isTeacher = user?.role === "teacher";
+  const fileInputRef = useRef(null);
+  const avatarInputRef = useRef(null);
 
   // Filters & search state
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedClass, setSelectedClass] = useState("all");
-  const [feeStatusFilter, setFeeStatusFilter] = useState("all"); // all | Paid | Pending | Overdue
+  const [feeStatusFilter, setFeeStatusFilter] = useState("all"); // all | paid | pending | overdue
   const [viewMode, setViewMode] = useState("table"); // "table" | "card"
 
   // Sorting state
@@ -68,146 +77,195 @@ export default function StudentsPage() {
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null); // null = add, object = edit
   const [deletingStudent, setDeletingStudent] = useState(null);
-  const [selectedStudentDetail, setSelectedStudentDetail] = useState(null); // for right-side drawer
+  const [selectedStudentId, setSelectedStudentId] = useState(null); // for right-side drawer
+  const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
   // Form input state
   const [formData, setFormData] = useState({
     name: "",
     fatherName: "",
-    rollNumber: "",
-    className: "Class 10 - Mathematics & Physics",
-    dob: "2010-01-01",
+    rollNo: "",
+    classId: "",
+    dateOfBirth: "2010-01-01",
+    parentPhone: "",
     phone: "",
     address: "",
-    monthlyFee: 5000,
+    monthlyFee: 3500,
+    discount: 0,
+    gender: "male",
   });
   const [formErrors, setFormErrors] = useState({});
 
-  // Toast feedback state
-  const [toast, setToast] = useState({ isOpen: false, type: "success", title: "", message: "" });
+  // 1. Debounce Search Query (400ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setCurrentPage(1);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // 2. Fetch Classes for dropdown & filter
+  const { data: classesData } = useApi("classes-list", () => classService.getClasses());
+  const classesList = useMemo(() => (Array.isArray(classesData) ? classesData : []), [classesData]);
 
   // Class options for select
   const classOptions = useMemo(
     () => [
       { value: "all", label: "All Classes" },
-      ...classes.map((c) => ({ value: c.name, label: c.name })),
+      ...classesList.map((c) => ({ value: String(c.id), label: c.name })),
     ],
-    []
+    [classesList]
   );
 
-  // Filtered and Sorted Students
-  const filteredStudents = useMemo(() => {
-    let result = [...studentsList];
+  // 3. Fetch Students with Server-Side Search, Filters, Sorting, and Pagination
+  const queryParams = useMemo(
+    () => ({
+      q: debouncedSearch || undefined,
+      classId: selectedClass !== "all" ? selectedClass : undefined,
+      feeStatus: feeStatusFilter !== "all" ? feeStatusFilter.toLowerCase() : undefined,
+      sortBy: sortField === "rollNumber" ? "roll_no" : sortField,
+      order: sortDirection,
+      page: currentPage,
+      limit: PAGE_SIZE,
+    }),
+    [debouncedSearch, selectedClass, feeStatusFilter, sortField, sortDirection, currentPage]
+  );
 
-    // Search filter (by name or roll number)
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(
-        (s) =>
-          s.name.toLowerCase().includes(q) ||
-          s.rollNumber.toLowerCase().includes(q) ||
-          s.phone.includes(q)
-      );
-    }
+  const studentsCacheKey = `students-${JSON.stringify(queryParams)}`;
+  const {
+    data: studentsData,
+    meta: studentsMeta,
+    loading: isLoadingStudents,
+    error: studentsError,
+    refetch: refetchStudents,
+  } = useApi(studentsCacheKey, () => studentService.getStudents(queryParams));
 
-    // Class filter
-    if (selectedClass !== "all") {
-      result = result.filter((s) => s.className === selectedClass);
-    }
+  const studentsList = Array.isArray(studentsData) ? studentsData : [];
+  const totalPages = studentsMeta?.totalPages || 1;
+  const totalCount = studentsMeta?.total || studentsList.length;
 
-    // Fee status filter
-    if (feeStatusFilter !== "all") {
-      result = result.filter((s) => s.feeStatus === feeStatusFilter);
-    }
+  // 4. Fetch Selected Student Details for Drawer
+  const { data: studentProfile, loading: isLoadingProfile, refetch: refetchProfile } = useApi(
+    selectedStudentId ? `student-profile-${selectedStudentId}` : null,
+    () => studentService.getStudentById(selectedStudentId)
+  );
 
-    // Sorting
-    result.sort((a, b) => {
-      let aVal = a[sortField];
-      let bVal = b[sortField];
-
-      if (typeof aVal === "string") {
-        aVal = aVal.toLowerCase();
-        bVal = bVal.toLowerCase();
-      }
-
-      if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
-      if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
-      return 0;
-    });
-
-    return result;
-  }, [studentsList, searchQuery, selectedClass, feeStatusFilter, sortField, sortDirection]);
-
-  // Pagination calculation
-  const totalPages = Math.ceil(filteredStudents.length / PAGE_SIZE) || 1;
-  const paginatedStudents = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
-    return filteredStudents.slice(start, start + PAGE_SIZE);
-  }, [filteredStudents, currentPage]);
-
-  // Handle Sort Toggle
+  // Toggle sorting
   const handleSort = (field) => {
     if (sortField === field) {
-      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
       setSortField(field);
       setSortDirection("asc");
     }
+    setCurrentPage(1);
   };
 
-  // Open Add Student Modal
-  const handleOpenAdd = () => {
+  // Open Add Modal
+  const handleOpenAddModal = async () => {
+    const defaultClassId = classesList.length > 0 ? String(classesList[0].id) : "";
+    const defaultFee = classesList.length > 0 ? (classesList[0].monthlyFee || classesList[0].monthly_fee || 3500) : 3500;
+
+    // Find highest numeric roll number from local students list
+    let maxRollNum = 0;
+    studentsList.forEach((s) => {
+      const r = String(s.rollNo || s.roll_no || s.rollNumber || "").trim();
+      if (/^\d+$/.test(r)) {
+        const n = parseInt(r, 10);
+        if (n > maxRollNum) maxRollNum = n;
+      }
+    });
+    const fallbackNextRoll = maxRollNum > 0 ? String(maxRollNum + 1) : "1";
+
     setEditingStudent(null);
     setFormData({
       name: "",
       fatherName: "",
-      rollNumber: `TAM-${101 + studentsList.length}`,
-      className: classes[0]?.name || "Class 10 - Mathematics & Physics",
-      dob: "2010-05-15",
-      phone: "0300-",
-      address: "Lahore",
-      monthlyFee: 5000,
+      rollNo: fallbackNextRoll,
+      classId: defaultClassId,
+      dateOfBirth: "2010-01-01",
+      parentPhone: "",
+      phone: "",
+      address: "",
+      monthlyFee: defaultFee,
+      discount: 0,
+      gender: "male",
     });
     setFormErrors({});
     setIsFormModalOpen(true);
+
+    // Fetch official next available roll number from backend
+    try {
+      const res = await studentService.getNextRollNo();
+      if (res?.data?.nextRollNo) {
+        setFormData((prev) => ({
+          ...prev,
+          rollNo: prev.rollNo === fallbackNextRoll ? res.data.nextRollNo : prev.rollNo,
+        }));
+      }
+    } catch {
+      // Fallback roll number already in place
+    }
   };
 
-  // Open Edit Student Modal
-  const handleOpenEdit = (student, e) => {
-    if (e) e.stopPropagation();
+  // Open Edit Modal
+  const handleOpenEditModal = (student) => {
     setEditingStudent(student);
+    const dob = student.dateOfBirth || student.date_of_birth;
     setFormData({
-      name: student.name,
-      fatherName: student.fatherName || "",
-      rollNumber: student.rollNumber,
-      className: student.className,
-      dob: student.dob || "2010-01-01",
-      phone: student.phone,
+      name: student.name || "",
+      fatherName: student.fatherName || student.father_name || "",
+      rollNo: student.rollNo || student.roll_no || student.rollNumber || "",
+      classId: String(
+        student.classId ||
+        student.class_id ||
+        (classesList.find((c) => c.name === (student.className || student.class_name))?.id || "")
+      ),
+      dateOfBirth: dob ? String(dob).slice(0, 10) : "2010-01-01",
+      parentPhone: student.parentPhone || student.parent_phone || student.phone || "",
+      phone: student.phone || "",
       address: student.address || "",
-      monthlyFee: student.monthlyFee,
+      monthlyFee: student.monthlyFee ?? student.monthly_fee ?? 3500,
+      discount: student.discount ?? 0,
+      gender: student.gender || "male",
     });
     setFormErrors({});
     setIsFormModalOpen(true);
   };
 
-  // Validate Student Form
+  // Client validation
   const validateStudentForm = () => {
     const errs = {};
-    if (!formData.name.trim() || formData.name.trim().length < 3) {
-      errs.name = "Full name must be at least 3 characters.";
+    if (!formData.name.trim()) errs.name = "Student name is required.";
+    if (!formData.fatherName.trim()) errs.fatherName = "Father's name is required.";
+    if (!formData.classId) errs.classId = "Please select a class.";
+
+    // Roll number uniqueness validation
+    const trimmedRoll = (formData.rollNo || "").trim();
+    if (trimmedRoll) {
+      const duplicate = studentsList.find(
+        (s) =>
+          String(s.rollNo || s.roll_no || s.rollNumber || "").trim().toLowerCase() === trimmedRoll.toLowerCase() &&
+          s.id !== editingStudent?.id
+      );
+      if (duplicate) {
+        errs.rollNo = `Roll number '${trimmedRoll}' is already assigned to ${duplicate.name}.`;
+      }
     }
-    if (!formData.fatherName.trim() || formData.fatherName.trim().length < 3) {
-      errs.fatherName = "Father's name is required.";
+
+    if (!formData.parentPhone.trim()) {
+      errs.parentPhone = "Parent phone is required.";
+    } else if (!isValidPakistaniPhone(formData.parentPhone)) {
+      errs.parentPhone = "Must be a valid 11-digit Pakistani mobile number (e.g. 03001234567 or 0300-1234567).";
     }
-    if (!formData.rollNumber.trim()) {
-      errs.rollNumber = "Roll number is required.";
+    if (formData.phone && !isValidPakistaniPhone(formData.phone)) {
+      errs.phone = "Must be a valid 11-digit Pakistani mobile number (e.g. 03001234567 or 0300-1234567).";
     }
-    const cleanPhone = formData.phone.replace(/[\s-]/g, "");
-    if (!cleanPhone || cleanPhone.length < 10) {
-      errs.phone = "Enter a valid phone number (e.g. 0300-1234567).";
-    }
-    if (!formData.monthlyFee || formData.monthlyFee <= 0) {
-      errs.monthlyFee = "Monthly fee must be greater than 0 PKR.";
+    if (formData.monthlyFee < 0) {
+      errs.monthlyFee = "Monthly fee cannot be negative.";
     }
 
     setFormErrors(errs);
@@ -215,76 +273,118 @@ export default function StudentsPage() {
   };
 
   // Save Student (Add / Edit)
-  const handleSaveStudent = (e) => {
+  const handleSaveStudent = async (e) => {
     e.preventDefault();
     if (!validateStudentForm()) return;
 
-    if (editingStudent) {
-      // Update existing
-      setStudentsList((prev) =>
-        prev.map((s) => (s.id === editingStudent.id ? { ...s, ...formData } : s))
-      );
-      setToast({
-        isOpen: true,
-        type: "success",
-        title: "Student Updated",
-        message: `${formData.name}'s profile has been updated.`,
-      });
-    } else {
-      // Add new
-      const newStudent = {
-        id: `std-${Date.now().toString().slice(-4)}`,
-        ...formData,
-        attendanceRate: 100,
-        feeStatus: "Paid",
-        admissionDate: new Date().toISOString().split("T")[0],
-        feeHistory: [
-          {
-            month: "November 2026",
-            amount: Number(formData.monthlyFee),
-            status: "Paid",
-            date: new Date().toISOString().split("T")[0],
-            method: "Cash",
-          },
-        ],
-        results: [],
+    setIsSaving(true);
+    setFormErrors({});
+    try {
+      const payload = {
+        name: formData.name.trim(),
+        fatherName: formData.fatherName.trim(),
+        classId: Number(formData.classId),
+        parentPhone: formData.parentPhone.trim(),
+        phone: formData.phone?.trim() || null,
+        rollNo: formData.rollNo?.trim() || undefined,
+        dateOfBirth: formData.dateOfBirth || null,
+        address: formData.address?.trim() || null,
+        monthlyFee: Number(formData.monthlyFee) || 0,
+        discount: Number(formData.discount) || 0,
+        gender: formData.gender,
       };
-      setStudentsList((prev) => [newStudent, ...prev]);
-      setToast({
-        isOpen: true,
-        type: "success",
-        title: "Student Admitted",
-        message: `${formData.name} admitted successfully with Roll #${formData.rollNumber}.`,
-      });
-    }
 
-    setIsFormModalOpen(false);
+      if (editingStudent) {
+        await studentService.updateStudent(editingStudent.id, payload);
+        toast.success(`${formData.name}'s profile has been updated.`);
+      } else {
+        const res = await studentService.createStudent(payload);
+        toast.success(`${formData.name} enrolled with Roll #${res.data?.rollNo || "assigned"}.`);
+      }
+
+      setIsFormModalOpen(false);
+      refetchStudents();
+      if (selectedStudentId) refetchProfile();
+    } catch (err) {
+      if (err instanceof ApiError && err.fieldErrors?.length) {
+        const map = {};
+        err.fieldErrors.forEach((fe) => {
+          map[fe.field] = fe.message;
+        });
+        setFormErrors(map);
+      } else {
+        toast.error(err.message || "Failed to save student record.");
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Confirm Delete
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deletingStudent) return;
-    setStudentsList((prev) => prev.filter((s) => s.id !== deletingStudent.id));
-    setToast({
-      isOpen: true,
-      type: "success",
-      title: "Student Removed",
-      message: `${deletingStudent.name} (${deletingStudent.rollNumber}) deleted from records.`,
-    });
-    setDeletingStudent(null);
-    if (selectedStudentDetail?.id === deletingStudent.id) {
-      setSelectedStudentDetail(null);
+    try {
+      await studentService.deleteStudent(deletingStudent.id);
+      toast.success(`${deletingStudent.name} (${deletingStudent.rollNo || deletingStudent.rollNumber}) deleted.`);
+      setDeletingStudent(null);
+      if (selectedStudentId === deletingStudent.id) {
+        setSelectedStudentId(null);
+      }
+      refetchStudents();
+    } catch (err) {
+      toast.error(err.message || "Failed to delete student.");
     }
   };
 
-  // Export Toast
-  const handleExport = () => {
-    setToast({
-      isOpen: true,
-      type: "info",
-      title: "Export Initiated",
-      message: `Exported ${filteredStudents.length} student records to Excel / CSV format.`,
-    });
+  // CSV Export
+  const handleExport = async () => {
+    try {
+      await studentService.exportCsv({
+        q: debouncedSearch || undefined,
+        classId: selectedClass !== "all" ? selectedClass : undefined,
+        feeStatus: feeStatusFilter !== "all" ? feeStatusFilter.toLowerCase() : undefined,
+      });
+      toast.success("Student directory exported to CSV.");
+    } catch (err) {
+      toast.error(err.message || "Export failed.");
+    }
+  };
+
+  // CSV Import
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsImporting(true);
+    try {
+      const res = await studentService.importCsv(file);
+      toast.success(`CSV Import completed! Created: ${res.data?.created || 0}, Skipped: ${res.data?.skipped || 0}`);
+      refetchStudents();
+    } catch (err) {
+      toast.error(err.message || "Failed to import CSV file.");
+    } finally {
+      setIsImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  // Photo Upload
+  const handlePhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedStudentId) return;
+
+    setIsUploadingPhoto(true);
+    try {
+      await studentService.uploadPhoto(selectedStudentId, file);
+      toast.success("Student photo updated successfully.");
+      refetchProfile();
+      refetchStudents();
+    } catch (err) {
+      toast.error(err.message || "Photo upload failed (max 2MB, JPG/PNG).");
+    } finally {
+      setIsUploadingPhoto(false);
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
+    }
   };
 
   // Reset Filters
@@ -297,89 +397,139 @@ export default function StudentsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Hidden file inputs for CSV import and Photo upload */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".csv"
+        className="hidden"
+        onChange={handleImportFile}
+      />
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={handlePhotoUpload}
+      />
+
       {/* 1. HEADER ROW */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80 dark:border-slate-800/80">
-        <div className="flex items-center space-x-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+        <div>
           <h1 className="font-heading text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Students
+            Student Directory
           </h1>
-          <Badge variant="neutral" className="text-xs">
-            {studentsList.length} Total
-          </Badge>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Manage admissions, parent contacts, monthly fees, and academic records
+          </p>
         </div>
 
         <div className="flex items-center space-x-2.5">
+          {!isTeacher && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              isLoading={isImporting}
+              leftIcon={Upload}
+              className="text-xs"
+            >
+              Import CSV
+            </Button>
+          )}
+
           <Button
             variant="outline"
             size="sm"
             onClick={handleExport}
             leftIcon={Download}
-            className="shrink-0"
+            className="text-xs"
           >
-            Export
+            Export CSV
           </Button>
 
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={handleOpenAdd}
-            leftIcon={UserPlus}
-            className="shrink-0 shadow-md shadow-primary-500/20"
-          >
-            Add student
-          </Button>
+          {!isTeacher && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleOpenAddModal}
+              leftIcon={UserPlus}
+              className="text-xs shadow-md shadow-primary-500/20"
+            >
+              Admit student
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* 2. TOOLBAR (Search, Class Filter, Fee Filter, View Toggle) */}
-      <Card className="p-4 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center">
-          {/* Search Box */}
-          <div className="md:col-span-5 relative">
-            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+      {/* 2. SEARCH & FILTER CONTROLS BAR */}
+      <Card className="p-4">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          {/* Search Input with Debounced Trigger */}
+          <div className="relative flex-1 max-w-lg">
+            <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by name, roll number, or phone..."
+              placeholder="Search by student name, father name, roll number, or phone..."
               value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pl-10 pr-4 text-xs text-slate-900 placeholder-slate-400 focus:border-primary-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-100 dark:focus:bg-[#131A2E]"
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-xs text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
             />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 p-0.5 rounded cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
-          {/* Class Select Filter */}
-          <div className="md:col-span-4">
-            <select
-              value={selectedClass}
-              onChange={(e) => {
-                setSelectedClass(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full text-xs rounded-xl border border-slate-200 bg-slate-50/70 py-2 px-3 text-slate-800 focus:border-primary-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 cursor-pointer"
-            >
-              {classOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {/* Filters & View Toggle */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Class Filter */}
+            <div className="w-44">
+              <Select
+                id="filterClass"
+                value={selectedClass}
+                onChange={(e) => {
+                  setSelectedClass(e.target.value);
+                  setCurrentPage(1);
+                }}
+                options={classOptions}
+              />
+            </div>
 
-          {/* View Toggle (List vs Card) */}
-          <div className="hidden lg:flex md:col-span-3 justify-end items-center space-x-1.5">
-            <span className="text-xs text-slate-400 mr-1">View:</span>
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900">
+            {/* Fee Status Filter (Hidden for Teachers) */}
+            {!isTeacher && (
+              <div className="w-36">
+                <Select
+                  id="filterFeeStatus"
+                  value={feeStatusFilter}
+                  onChange={(e) => {
+                    setFeeStatusFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  options={[
+                    { value: "all", label: "All Fee Status" },
+                    { value: "paid", label: "Paid" },
+                    { value: "pending", label: "Pending" },
+                    { value: "overdue", label: "Overdue" },
+                  ]}
+                />
+              </div>
+            )}
+
+            {/* View Mode Toggle Buttons */}
+            <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={cn(
-                  "rounded-lg p-1.5 transition-colors cursor-pointer",
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   viewMode === "table"
-                    ? "bg-white text-primary-600 shadow-2xs dark:bg-[#131A2E] dark:text-primary-400"
-                    : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                )}
+                    ? "bg-white text-primary-600 shadow-xs dark:bg-slate-700 dark:text-white"
+                    : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                }`}
                 title="Table View"
                 aria-label="Table View"
               >
@@ -388,12 +538,11 @@ export default function StudentsPage() {
               <button
                 type="button"
                 onClick={() => setViewMode("card")}
-                className={cn(
-                  "rounded-lg p-1.5 transition-colors cursor-pointer",
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   viewMode === "card"
-                    ? "bg-white text-primary-600 shadow-2xs dark:bg-[#131A2E] dark:text-primary-400"
-                    : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                )}
+                    ? "bg-white text-primary-600 shadow-xs dark:bg-slate-700 dark:text-white"
+                    : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                }`}
                 title="Card View"
                 aria-label="Card View"
               >
@@ -402,416 +551,358 @@ export default function StudentsPage() {
             </div>
           </div>
         </div>
-
-        {/* Fee Status Chips */}
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 text-xs">
-          <span className="text-slate-400 font-medium mr-1">Fee Status:</span>
-          {["all", "Paid", "Pending", "Overdue"].map((status) => {
-            const isSelected = feeStatusFilter === status;
-            return (
-              <button
-                key={status}
-                type="button"
-                onClick={() => {
-                  setFeeStatusFilter(status);
-                  setCurrentPage(1);
-                }}
-                className={cn(
-                  "px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer border select-none",
-                  isSelected
-                    ? "bg-primary-600 text-white border-primary-600 shadow-xs"
-                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 dark:bg-[#131A2E] dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
-                )}
-              >
-                {status === "all" ? "All Statuses" : status}
-              </button>
-            );
-          })}
-        </div>
       </Card>
 
-      {/* 3. CONTENT AREA: EMPTY STATE OR LIST */}
-      {filteredStudents.length === 0 ? (
-        /* Empty State */
-        <Card className="py-16 text-center space-y-4">
-          <div className="mx-auto h-16 w-16 rounded-2xl bg-primary-50 dark:bg-primary-950 flex items-center justify-center text-primary-600 dark:text-primary-400">
-            <SearchX className="h-8 w-8" />
+      {/* 3. STUDENT DIRECTORY (Table or Card View) */}
+      {isLoadingStudents ? (
+        <Card className="p-6">
+          <div className="space-y-4 animate-pulse">
+            <Skeleton className="h-10 w-full rounded-xl" />
+            <Skeleton className="h-14 w-full rounded-xl" />
+            <Skeleton className="h-14 w-full rounded-xl" />
+            <Skeleton className="h-14 w-full rounded-xl" />
+            <Skeleton className="h-14 w-full rounded-xl" />
           </div>
-          <div className="space-y-1">
-            <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-slate-100">
-              No students found
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              We couldn&apos;t find any student matching your filters. Try checking spelling or clearing filters.
-            </p>
+        </Card>
+      ) : studentsError ? (
+        <Card className="p-8 text-center space-y-4">
+          <div className="h-12 w-12 rounded-xl bg-rose-50 text-rose-500 mx-auto flex items-center justify-center">
+            <AlertCircle className="h-6 w-6" />
           </div>
-          <Button variant="outline" size="sm" onClick={handleClearFilters}>
-            Clear all filters
+          <h3 className="font-heading text-base font-bold text-slate-800 dark:text-slate-200">
+            Error loading students
+          </h3>
+          <p className="text-xs text-slate-400 max-w-sm mx-auto">{studentsError.message}</p>
+          <Button variant="primary" size="sm" onClick={() => refetchStudents()} leftIcon={RefreshCw}>
+            Retry
           </Button>
         </Card>
-      ) : (
-        <>
-          {/* A. TABLE VIEW (Desktop lg+) */}
-          <div className={cn("hidden", viewMode === "table" ? "lg:block" : "hidden")}>
-            <Card className="p-0 overflow-hidden">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead
-                      onClick={() => handleSort("name")}
-                      className="cursor-pointer select-none hover:text-slate-900 dark:hover:text-white"
-                    >
-                      <div className="flex items-center space-x-1.5">
-                        <span>Student</span>
-                        <ArrowUpDown className="h-3 w-3" />
-                      </div>
-                    </TableHead>
-                    <TableHead>Class Batch</TableHead>
-                    <TableHead>Parent Phone</TableHead>
-                    <TableHead
-                      onClick={() => handleSort("attendanceRate")}
-                      className="cursor-pointer select-none hover:text-slate-900 dark:hover:text-white"
-                    >
-                      <div className="flex items-center space-x-1.5">
-                        <span>Attendance %</span>
-                        <ArrowUpDown className="h-3 w-3" />
-                      </div>
-                    </TableHead>
-                    <TableHead>Fee Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
+      ) : studentsList.length === 0 ? (
+        /* Empty Search Results State */
+        <Card className="py-16 text-center">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 dark:bg-slate-800 mb-3">
+            <SearchX className="h-8 w-8" />
+          </div>
+          <h3 className="font-heading text-base font-bold text-slate-800 dark:text-slate-200">
+            No students found
+          </h3>
+          <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+            {searchQuery || selectedClass !== "all" || feeStatusFilter !== "all"
+              ? "No student records matched your search query or filter selection."
+              : "No students admitted yet. Click 'Admit student' to register your first profile."}
+          </p>
+          <div className="mt-4 flex justify-center space-x-2">
+            {(searchQuery || selectedClass !== "all" || feeStatusFilter !== "all") && (
+              <Button size="sm" variant="outline" onClick={handleClearFilters}>
+                Clear filters
+              </Button>
+            )}
+            <Button size="sm" variant="primary" onClick={handleOpenAddModal} leftIcon={UserPlus}>
+              Admit student
+            </Button>
+          </div>
+        </Card>
+      ) : viewMode === "table" ? (
+        /* 3A. TABLE VIEW */
+        <Card className="overflow-hidden p-0 border border-slate-200 dark:border-slate-800">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="cursor-pointer" onClick={() => handleSort("name")}>
+                    <div className="flex items-center space-x-1">
+                      <span>Student</span>
+                      <ArrowUpDown className="h-3 w-3" />
+                    </div>
+                  </TableHead>
+                  <TableHead className="cursor-pointer" onClick={() => handleSort("rollNumber")}>
+                    <div className="flex items-center space-x-1">
+                      <span>Roll No</span>
+                      <ArrowUpDown className="h-3 w-3" />
+                    </div>
+                  </TableHead>
+                  <TableHead>Class Batch</TableHead>
+                  <TableHead>Parent Phone</TableHead>
+                  <TableHead className="text-center">Att. Rate</TableHead>
+                  {!isTeacher && <TableHead>Fee Status</TableHead>}
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {studentsList.map((student) => {
+                  const roll = student.rollNo || student.roll_no || student.rollNumber || "N/A";
+                  const fatherName = student.fatherName || student.father_name || "";
+                  const className = student.className || student.class_name || "Class Batch";
+                  const parentPhone = student.parentPhone || student.parent_phone || student.phone || "N/A";
+                  const attRate = student.attendanceRate !== undefined
+                    ? Math.round(student.attendanceRate)
+                    : student.attendance_percentage !== undefined
+                    ? Math.round(student.attendance_percentage)
+                    : 100;
+                  const feeStatus = (student.feeStatus || student.current_month_fee_status || "pending").toLowerCase();
 
-                <TableBody>
-                  <AnimatePresence mode="popLayout">
-                    {paginatedStudents.map((student) => (
-                      <motion.tr
-                        key={student.id}
-                        layout
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="group hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
-                        onClick={() => setSelectedStudentDetail(student)}
-                      >
-                        {/* Student Name & Roll No */}
-                        <TableCell>
-                          <div className="flex items-center space-x-3">
-                            <Avatar name={student.name} size="sm" />
-                            <div>
-                              <p className="font-heading font-bold text-slate-900 dark:text-slate-100 group-hover:text-primary-600 dark:group-hover:text-primary-400 transition-colors">
-                                {student.name}
-                              </p>
-                              <p className="text-[11px] font-mono text-slate-400">
-                                {student.rollNumber}
-                              </p>
-                            </div>
+                  return (
+                    <TableRow key={student.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                      {/* Avatar & Name */}
+                      <TableCell>
+                        <div className="flex items-center space-x-3">
+                          <Avatar name={student.name} size="sm" />
+                          <div>
+                            <span className="font-heading font-bold text-xs text-slate-900 dark:text-white block">
+                              {student.name}
+                            </span>
+                            <span className="text-[11px] text-slate-400 block">
+                              {fatherName ? `S/O ${fatherName}` : "S/O N/A"}
+                            </span>
                           </div>
-                        </TableCell>
+                        </div>
+                      </TableCell>
 
-                        {/* Class */}
-                        <TableCell>
-                          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                            {student.className}
-                          </span>
-                        </TableCell>
+                      {/* Roll Number */}
+                      <TableCell>
+                        <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          {roll}
+                        </span>
+                      </TableCell>
 
-                        {/* Phone */}
-                        <TableCell>
-                          <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
-                            {student.phone}
-                          </span>
-                        </TableCell>
+                      {/* Class */}
+                      <TableCell>
+                        <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                          {className}
+                        </span>
+                      </TableCell>
 
-                        {/* Attendance Progress */}
-                        <TableCell>
-                          <div className="w-32 space-y-1">
-                            <div className="flex justify-between text-[11px]">
-                              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                                {student.attendanceRate}%
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full",
-                                  student.attendanceRate >= 90
-                                    ? "bg-emerald-500"
-                                    : student.attendanceRate >= 80
-                                    ? "bg-amber-500"
-                                    : "bg-rose-500"
-                                )}
-                                style={{ width: `${student.attendanceRate}%` }}
-                              />
-                            </div>
-                          </div>
-                        </TableCell>
+                      {/* Parent Phone */}
+                      <TableCell>
+                        <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
+                          {parentPhone}
+                        </span>
+                      </TableCell>
 
-                        {/* Fee Status */}
+                      {/* Attendance Percentage */}
+                      <TableCell className="text-center">
+                        <span className={`inline-block font-mono text-xs font-bold px-2 py-0.5 rounded-md ${
+                          attRate >= 85
+                            ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400"
+                            : attRate >= 70
+                            ? "bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400"
+                            : "bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400"
+                        }`}>
+                          {attRate}%
+                        </span>
+                      </TableCell>
+
+                      {/* Fee Status (Hidden for Teachers) */}
+                      {!isTeacher && (
                         <TableCell>
                           <Badge
                             variant={
-                              student.feeStatus === "Paid"
-                                ? "success"
-                                : student.feeStatus === "Pending"
-                                ? "warning"
-                                : "danger"
+                              feeStatus === "paid" ? "success" : feeStatus === "overdue" ? "danger" : "warning"
                             }
+                            className="capitalize text-[10px] px-2 py-0.5"
                           >
-                            {student.feeStatus}
+                            {feeStatus}
                           </Badge>
                         </TableCell>
+                      )}
 
-                        {/* Action Buttons */}
-                        <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end space-x-1.5">
-                            <button
-                              onClick={() => setSelectedStudentDetail(student)}
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                              title="View Profile Drawer"
-                              aria-label="View Student"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </button>
-
-                            <button
-                              onClick={(e) => handleOpenEdit(student, e)}
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-primary-600 dark:hover:bg-slate-800 dark:hover:text-primary-400 cursor-pointer"
-                              title="Edit Student"
-                              aria-label="Edit Student"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDeletingStudent(student);
-                              }}
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 cursor-pointer"
-                              title="Delete Student"
-                              aria-label="Delete Student"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </TableCell>
-                      </motion.tr>
-                    ))}
-                  </AnimatePresence>
-                </TableBody>
-              </Table>
-            </Card>
-          </div>
-
-          {/* B. CARD VIEW (Default below lg, or toggled on lg+) */}
-          <div className={cn(viewMode === "card" ? "block" : "block lg:hidden")}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-              <AnimatePresence mode="popLayout">
-                {paginatedStudents.map((student) => (
-                  <motion.div
-                    key={student.id}
-                    layout
-                    initial={{ opacity: 0, scale: 0.96 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.96 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <Card
-                      hoverLift={true}
-                      className="p-5 flex flex-col justify-between cursor-pointer space-y-4"
-                      onClick={() => setSelectedStudentDetail(student)}
-                    >
-                      {/* Top Row: Avatar, Name, Badge */}
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-center space-x-3">
-                          <Avatar name={student.name} size="md" />
-                          <div>
-                            <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-slate-100 hover:text-primary-600 transition-colors">
-                              {student.name}
-                            </h3>
-                            <p className="text-[11px] font-mono text-slate-400">
-                              {student.rollNumber}
-                            </p>
-                          </div>
-                        </div>
-
-                        <Badge
-                          variant={
-                            student.feeStatus === "Paid"
-                              ? "success"
-                              : student.feeStatus === "Pending"
-                              ? "warning"
-                              : "danger"
-                          }
-                        >
-                          {student.feeStatus}
-                        </Badge>
-                      </div>
-
-                      {/* Class & Phone */}
-                      <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-                        <div className="flex items-center gap-1.5">
-                          <BookOpen className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                          <span className="truncate">{student.className}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <Phone className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                          <span className="font-mono">{student.phone}</span>
-                        </div>
-                      </div>
-
-                      {/* Attendance Bar */}
-                      <div className="space-y-1 pt-1 border-t border-slate-100 dark:border-slate-800">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="text-slate-400">Attendance:</span>
-                          <span className="font-bold text-slate-800 dark:text-slate-200">
-                            {student.attendanceRate}%
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                          <div
-                            className={cn(
-                              "h-full rounded-full",
-                              student.attendanceRate >= 90
-                                ? "bg-emerald-500"
-                                : student.attendanceRate >= 80
-                                ? "bg-amber-500"
-                                : "bg-rose-500"
-                            )}
-                            style={{ width: `${student.attendanceRate}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Bottom Quick-Actions Row */}
-                      <div
-                        className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
-                          Rs. {new Intl.NumberFormat("en-PK").format(student.monthlyFee)}
-                        </span>
-
-                        <div className="flex items-center space-x-1">
+                      {/* Action Buttons */}
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end space-x-1">
                           <button
-                            onClick={() => setSelectedStudentDetail(student)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                            aria-label="View Student Details"
+                            onClick={() => setSelectedStudentId(student.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                            title="View Profile Details"
                           >
                             <Eye className="h-4 w-4" />
                           </button>
-                          <button
-                            onClick={(e) => handleOpenEdit(student, e)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                            aria-label="Edit Student"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingStudent(student);
-                            }}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                            aria-label="Delete Student"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {!isTeacher && (
+                            <>
+                              <button
+                                onClick={() => handleOpenEditModal(student)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                                title="Edit Student Profile"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                onClick={() => setDeletingStudent(student)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                                title="Delete Student"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </>
+                          )}
                         </div>
-                      </div>
-                    </Card>
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            </div>
-          </div>
-
-          {/* C. PAGINATION BAR */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 text-xs text-slate-500 dark:text-slate-400">
-            <div>
-              Showing{" "}
-              <span className="font-bold text-slate-800 dark:text-slate-200">
-                {(currentPage - 1) * PAGE_SIZE + 1}
-              </span>{" "}
-              to{" "}
-              <span className="font-bold text-slate-800 dark:text-slate-200">
-                {Math.min(currentPage * PAGE_SIZE, filteredStudents.length)}
-              </span>{" "}
-              of{" "}
-              <span className="font-bold text-slate-800 dark:text-slate-200">
-                {filteredStudents.length}
-              </span>{" "}
-              students
-            </div>
-
-            <div className="flex items-center space-x-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-                disabled={currentPage === 1}
-                leftIcon={ChevronLeft}
-              >
-                Previous
-              </Button>
-
-              <div className="flex items-center space-x-1">
-                {[...Array(totalPages)].map((_, idx) => {
-                  const pNum = idx + 1;
-                  return (
-                    <button
-                      key={pNum}
-                      onClick={() => setCurrentPage(pNum)}
-                      className={cn(
-                        "h-8 w-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
-                        currentPage === pNum
-                          ? "bg-primary-600 text-white"
-                          : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-                      )}
-                    >
-                      {pNum}
-                    </button>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </div>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
-                disabled={currentPage === totalPages}
-                rightIcon={ChevronRight}
-              >
-                Next
-              </Button>
-            </div>
+              </TableBody>
+            </Table>
           </div>
-        </>
+        </Card>
+      ) : (
+        /* 3B. CARD / GRID VIEW */
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+          {studentsList.map((student) => {
+            const roll = student.rollNo || student.roll_no || student.rollNumber || "N/A";
+            const fatherName = student.fatherName || student.father_name || "";
+            const className = student.className || student.class_name || "Class Batch";
+            const monthlyFee = student.monthlyFee ?? student.monthly_fee ?? 0;
+            const attRate = student.attendanceRate !== undefined
+              ? Math.round(student.attendanceRate)
+              : student.attendance_percentage !== undefined
+              ? Math.round(student.attendance_percentage)
+              : 100;
+            const feeStatus = (student.feeStatus || student.current_month_fee_status || "pending").toLowerCase();
+
+            return (
+              <Card key={student.id} hoverLift={true} className="flex flex-col justify-between">
+                <div className="space-y-4">
+                  {/* Card Header: Avatar & Status */}
+                  <div className="flex items-start justify-between">
+                    <div className="flex items-center space-x-3">
+                      <Avatar name={student.name} size="md" />
+                      <div>
+                        <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                          {student.name}
+                        </h3>
+                        <p className="text-[11px] text-slate-400">
+                          Roll #{roll} • {fatherName ? `S/O ${fatherName}` : "S/O N/A"}
+                        </p>
+                      </div>
+                    </div>
+                    {!isTeacher && (
+                      <Badge
+                        variant={
+                          feeStatus === "paid" ? "success" : feeStatus === "overdue" ? "danger" : "warning"
+                        }
+                        className="capitalize text-[10px]"
+                      >
+                        {feeStatus}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {/* Class & Contact Info */}
+                  <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Class:</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200">
+                        {className}
+                      </span>
+                    </div>
+                    {!isTeacher && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">Monthly Fee:</span>
+                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                          Rs. {new Intl.NumberFormat("en-PK").format(monthlyFee)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Attendance:</span>
+                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        {attRate}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card Actions */}
+                <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3 mt-4">
+                  <div className="flex items-center space-x-1">
+                    {!isTeacher && (
+                      <>
+                        <button
+                          onClick={() => handleOpenEditModal(student)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                          title="Edit"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={() => setDeletingStudent(student)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                          title="Delete"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSelectedStudentId(student.id)}
+                    className="text-xs h-8"
+                  >
+                    View profile
+                  </Button>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
       )}
 
-      {/* 4. ADD & EDIT STUDENT MODAL */}
+      {/* 4. PAGINATION FOOTER */}
+      {totalPages > 1 && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 text-xs text-slate-500 dark:text-slate-400">
+          <div>
+            Showing{" "}
+            <span className="font-bold text-slate-800 dark:text-slate-200">
+              {(currentPage - 1) * PAGE_SIZE + 1}
+            </span>{" "}
+            to{" "}
+            <span className="font-bold text-slate-800 dark:text-slate-200">
+              {Math.min(currentPage * PAGE_SIZE, totalCount)}
+            </span>{" "}
+            of{" "}
+            <span className="font-bold text-slate-800 dark:text-slate-200">{totalCount}</span>{" "}
+            students
+          </div>
+
+          <div className="flex items-center space-x-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={currentPage === 1}
+              onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+              leftIcon={ChevronLeft}
+              className="h-8 px-2.5 text-xs"
+            >
+              Previous
+            </Button>
+
+            <span className="px-3 py-1 font-semibold text-slate-700 dark:text-slate-300">
+              {currentPage} / {totalPages}
+            </span>
+
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={currentPage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+              rightIcon={ChevronRight}
+              className="h-8 px-2.5 text-xs"
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* 5. ADD / EDIT STUDENT MODAL */}
       <Modal
         isOpen={isFormModalOpen}
         onClose={() => setIsFormModalOpen(false)}
         title={editingStudent ? "Edit Student Profile" : "Admit New Student"}
       >
-        <form onSubmit={handleSaveStudent} className="space-y-4 text-left" noValidate>
-          {/* Photo Preview Circle */}
-          <div className="flex items-center space-x-4 pb-2 border-b border-slate-100 dark:border-slate-800">
-            <div className="relative h-16 w-16 rounded-full bg-primary-100 dark:bg-primary-950 flex items-center justify-center text-primary-700 dark:text-primary-300 font-heading font-extrabold text-lg border-2 border-primary-300 dark:border-primary-800">
-              {formData.name ? formData.name.slice(0, 2).toUpperCase() : <Camera className="h-6 w-6" />}
-            </div>
-            <div>
-              <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                Student Photo / Avatar
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Initials are automatically generated from student name.
-              </p>
-            </div>
-          </div>
-
+        <form onSubmit={handleSaveStudent} className="space-y-4 text-left">
           {/* Full Name & Father Name */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
@@ -835,39 +926,48 @@ export default function StudentsPage() {
           {/* Roll No & Class */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              id="rollNumber"
+              id="rollNo"
               label="Roll Number"
-              placeholder="TAM-101"
-              value={formData.rollNumber}
-              onChange={(e) => setFormData({ ...formData, rollNumber: e.target.value })}
-              error={formErrors.rollNumber}
+              placeholder="e.g. 57 or next auto-assigned"
+              value={formData.rollNo}
+              onChange={(e) => setFormData({ ...formData, rollNo: e.target.value })}
+              error={formErrors.rollNo}
             />
             <Select
               id="classSelect"
               label="Assigned Class Batch"
-              value={formData.className}
-              onChange={(e) => setFormData({ ...formData, className: e.target.value })}
-              options={classes.map((c) => ({ value: c.name, label: c.name }))}
+              value={formData.classId}
+              onChange={(e) => {
+                const cId = e.target.value;
+                const found = classesList.find((c) => String(c.id) === cId);
+                setFormData({
+                  ...formData,
+                  classId: cId,
+                  monthlyFee: found ? found.monthlyFee || formData.monthlyFee : formData.monthlyFee,
+                });
+              }}
+              options={classesList.map((c) => ({ value: String(c.id), label: `${c.name} (PKR ${c.monthlyFee})` }))}
+              error={formErrors.classId}
             />
           </div>
 
-          {/* DOB & Phone */}
+          {/* DOB & Parent Phone */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              id="dob"
+              id="dateOfBirth"
               type="date"
               label="Date of Birth"
-              value={formData.dob}
-              onChange={(e) => setFormData({ ...formData, dob: e.target.value })}
+              value={formData.dateOfBirth}
+              onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
             />
             <Input
-              id="phone"
+              id="parentPhone"
               type="tel"
               label="Parent Mobile / WhatsApp"
               placeholder="0300-1234567"
-              value={formData.phone}
-              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              error={formErrors.phone}
+              value={formData.parentPhone}
+              onChange={(e) => setFormData({ ...formData, parentPhone: e.target.value })}
+              error={formErrors.parentPhone}
             />
           </div>
 
@@ -884,7 +984,7 @@ export default function StudentsPage() {
               id="monthlyFee"
               type="number"
               label="Monthly Fee (PKR)"
-              placeholder="5000"
+              placeholder="3500"
               value={formData.monthlyFee}
               onChange={(e) => setFormData({ ...formData, monthlyFee: e.target.value })}
               error={formErrors.monthlyFee}
@@ -896,14 +996,14 @@ export default function StudentsPage() {
             <Button variant="outline" size="sm" onClick={() => setIsFormModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="sm">
+            <Button type="submit" variant="primary" size="sm" isLoading={isSaving}>
               {editingStudent ? "Save Changes" : "Confirm Admission"}
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* 5. DELETE CONFIRMATION MODAL */}
+      {/* 6. DELETE CONFIRMATION MODAL */}
       <Modal
         isOpen={Boolean(deletingStudent)}
         onClose={() => setDeletingStudent(null)}
@@ -913,9 +1013,9 @@ export default function StudentsPage() {
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
             Are you sure you want to delete{" "}
             <strong className="text-slate-900 dark:text-white">
-              {deletingStudent?.name} ({deletingStudent?.rollNumber})
+              {deletingStudent?.name} ({deletingStudent?.rollNo || deletingStudent?.rollNumber})
             </strong>
-            ? This will remove all their attendance and fee records.
+            ? This student record will be archived.
           </p>
 
           <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -929,21 +1029,19 @@ export default function StudentsPage() {
         </div>
       </Modal>
 
-      {/* 6. STUDENT DETAIL DRAWER (Slide-in from right) */}
+      {/* 7. STUDENT DETAIL DRAWER (Slide-in from right) */}
       <AnimatePresence>
-        {selectedStudentDetail && (
+        {selectedStudentId && (
           <div className="fixed inset-0 z-50 flex justify-end">
-            {/* Backdrop */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
               className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs cursor-pointer"
-              onClick={() => setSelectedStudentDetail(null)}
+              onClick={() => setSelectedStudentId(null)}
             />
 
-            {/* Slide-out Drawer */}
             <motion.div
               role="dialog"
               aria-modal="true"
@@ -954,224 +1052,222 @@ export default function StudentsPage() {
               transition={{ type: "spring", stiffness: 300, damping: 30 }}
               className="relative z-10 w-full max-w-md h-full bg-white dark:bg-[#131A2E] shadow-2xl p-6 overflow-y-auto flex flex-col justify-between"
             >
-              <div className="space-y-6">
-                {/* Drawer Header */}
-                <div className="flex items-start justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-                  <div className="flex items-center space-x-3">
-                    <Avatar name={selectedStudentDetail.name} size="lg" />
-                    <div>
-                      <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-white">
-                        {selectedStudentDetail.name}
-                      </h3>
-                      <p className="text-xs font-mono text-slate-400">
-                        Roll: {selectedStudentDetail.rollNumber}
-                      </p>
+              {isLoadingProfile || !studentProfile ? (
+                <div className="space-y-4 animate-pulse">
+                  <div className="flex items-center space-x-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                    <Skeleton className="h-12 w-12 rounded-full" />
+                    <div className="space-y-1.5 flex-1">
+                      <Skeleton className="h-5 w-32" />
+                      <Skeleton className="h-3 w-20" />
                     </div>
                   </div>
-
-                  <button
-                    onClick={() => setSelectedStudentDetail(null)}
-                    aria-label="Close student details"
-                    className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
+                  <Skeleton className="h-20 w-full rounded-xl" />
+                  <Skeleton className="h-32 w-full rounded-xl" />
                 </div>
+              ) : (
+                <div className="space-y-6">
+                  {/* Drawer Header */}
+                  <div className="flex items-start justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center space-x-3">
+                      <div className="relative group">
+                        <Avatar name={studentProfile.name} size="lg" />
+                        <button
+                          onClick={() => avatarInputRef.current?.click()}
+                          disabled={isUploadingPhoto}
+                          className="absolute inset-0 bg-black/40 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-white"
+                          title="Upload Photo"
+                        >
+                          <Camera className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div>
+                        <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-white">
+                          {studentProfile.name}
+                        </h3>
+                        <p className="text-xs font-mono text-slate-400">
+                          Roll: {studentProfile.rollNo || studentProfile.roll_no || studentProfile.rollNumber || "N/A"}
+                        </p>
+                      </div>
+                    </div>
 
-                {/* Drawer Tabs */}
-                <Tabs
-                  tabs={[
-                    {
-                      id: "profile",
-                      label: "Profile",
-                      content: (
-                        <div className="space-y-3.5 text-xs text-left">
-                          <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                            <span className="text-slate-400">Father Name:</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              {selectedStudentDetail.fatherName || "Tariq Mahmood"}
-                            </span>
-                          </div>
-                          <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                            <span className="text-slate-400">Class Batch:</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              {selectedStudentDetail.className}
-                            </span>
-                          </div>
-                          <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                            <span className="text-slate-400">Parent Phone:</span>
-                            <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                              {selectedStudentDetail.phone}
-                            </span>
-                          </div>
-                          <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                            <span className="text-slate-400">Monthly Fee:</span>
-                            <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                              Rs. {new Intl.NumberFormat("en-PK").format(selectedStudentDetail.monthlyFee)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                            <span className="text-slate-400">Admission Date:</span>
-                            <span className="text-slate-800 dark:text-slate-200">
-                              {selectedStudentDetail.admissionDate || "2026-03-01"}
-                            </span>
-                          </div>
-                          <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                            <span className="text-slate-400">Address:</span>
-                            <span className="text-slate-800 dark:text-slate-200">
-                              {selectedStudentDetail.address || "Lahore, Pakistan"}
-                            </span>
-                          </div>
-                        </div>
-                      ),
-                    },
-                    {
-                      id: "fees",
-                      label: "Fee History",
-                      content: (
-                        <div className="space-y-2.5 text-xs text-left">
-                          {(selectedStudentDetail.feeHistory || []).map((inv, i) => (
-                            <div
-                              key={i}
-                              className="p-3 rounded-xl bg-slate-50 border border-slate-100 dark:bg-slate-900/60 dark:border-slate-800 flex items-center justify-between"
-                            >
-                              <div>
-                                <p className="font-bold text-slate-800 dark:text-slate-200">
-                                  {inv.month}
-                                </p>
-                                <p className="text-[11px] text-slate-400">
-                                  {inv.method || "Cash"} • {inv.date}
-                                </p>
-                              </div>
-                              <div className="text-right">
-                                <p className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                                  Rs. {new Intl.NumberFormat("en-PK").format(inv.amount)}
-                                </p>
-                                <Badge
-                                  variant={
-                                    inv.status === "Paid"
-                                      ? "success"
-                                      : inv.status === "Pending"
-                                      ? "warning"
-                                      : "danger"
-                                  }
-                                  className="text-[10px] px-1.5 py-0"
-                                >
-                                  {inv.status}
-                                </Badge>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ),
-                    },
-                    {
-                      id: "attendance",
-                      label: "Attendance",
-                      content: (
-                        <div className="space-y-3 text-xs text-left">
-                          <div className="p-3.5 rounded-xl bg-primary-50 dark:bg-primary-950/50 border border-primary-100 dark:border-primary-900 flex justify-between items-center">
-                            <div>
-                              <p className="font-bold text-primary-900 dark:text-primary-100">
-                                Overall Attendance Rate
-                              </p>
-                              <p className="text-[11px] text-primary-700 dark:text-primary-300">
-                                Current Academic Session
-                              </p>
-                            </div>
-                            <span className="font-heading text-xl font-extrabold text-primary-700 dark:text-primary-300">
-                              {selectedStudentDetail.attendanceRate}%
-                            </span>
-                          </div>
+                    <button
+                      onClick={() => setSelectedStudentId(null)}
+                      aria-label="Close details"
+                      className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
 
-                          <div className="space-y-1.5">
-                            <p className="text-xs font-semibold text-slate-500">Recent Logs</p>
-                            <div className="p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                              <span>05 Nov 2026 (Today)</span>
-                              <Badge variant="success">Present</Badge>
+                  {/* Drawer Tabs: Profile, Fee Ledger, Exam Results */}
+                  <Tabs
+                    tabs={[
+                      {
+                        id: "profile",
+                        label: "Profile",
+                        content: (
+                          <div className="space-y-3.5 text-xs text-left">
+                            <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                              <span className="text-slate-400">Father Name:</span>
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                {studentProfile.fatherName || studentProfile.father_name || "N/A"}
+                              </span>
                             </div>
-                            <div className="p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                              <span>04 Nov 2026</span>
-                              <Badge variant="success">Present</Badge>
+                            <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                              <span className="text-slate-400">Class Batch:</span>
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                {studentProfile.className || studentProfile.class_name || "N/A"}
+                              </span>
                             </div>
-                            <div className="p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                              <span>03 Nov 2026</span>
-                              <Badge variant={selectedStudentDetail.attendanceRate < 90 ? "danger" : "success"}>
-                                {selectedStudentDetail.attendanceRate < 90 ? "Absent" : "Present"}
-                              </Badge>
+                            <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                              <span className="text-slate-400">Parent Phone:</span>
+                              <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                {studentProfile.parentPhone || studentProfile.parent_phone || studentProfile.phone || "N/A"}
+                              </span>
                             </div>
-                          </div>
-                        </div>
-                      ),
-                    },
-                    {
-                      id: "results",
-                      label: "Results",
-                      content: (
-                        <div className="space-y-2.5 text-xs text-left">
-                          {(selectedStudentDetail.results || []).length > 0 ? (
-                            selectedStudentDetail.results.map((res, i) => (
-                              <div
-                                key={i}
-                                className="p-3 rounded-xl bg-slate-50 border border-slate-100 dark:bg-slate-900/60 dark:border-slate-800 flex items-center justify-between"
-                              >
-                                <div>
-                                  <p className="font-bold text-slate-800 dark:text-slate-200">
-                                    {res.test}
-                                  </p>
-                                  <p className="text-[11px] text-slate-400">{res.subject}</p>
+                            {!isTeacher && (
+                              <>
+                                <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                                  <span className="text-slate-400">Monthly Tuition:</span>
+                                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                                    Rs. {new Intl.NumberFormat("en-PK").format(studentProfile.monthlyFee ?? studentProfile.monthly_fee ?? 0)}
+                                  </span>
                                 </div>
-                                <div className="text-right">
-                                  <p className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                                    {res.marks} / {res.total}
-                                  </p>
-                                  <Badge variant="success" className="text-[10px]">
-                                    Grade {res.grade}
+                                <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                                  <span className="text-slate-400">Discount:</span>
+                                  <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                                    Rs. {new Intl.NumberFormat("en-PK").format(studentProfile.discount || 0)}
+                                  </span>
+                                </div>
+                              </>
+                            )}
+                            <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                              <span className="text-slate-400">Address:</span>
+                              <span className="font-medium text-slate-700 dark:text-slate-300">
+                                {studentProfile.address || "Lahore, Pakistan"}
+                              </span>
+                            </div>
+                            <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                              <span className="text-slate-400">Current Month Attendance:</span>
+                              <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                {studentProfile.attendanceSummary?.attendancePercent || studentProfile.attendanceRate || 100}%
+                              </span>
+                            </div>
+                          </div>
+                        ),
+                      },
+                      ...(!isTeacher
+                        ? [
+                            {
+                              id: "fees",
+                              label: "Recent Fees",
+                              content: (
+                                <div className="space-y-2.5 text-xs">
+                                  {Array.isArray(studentProfile.recentFees) && studentProfile.recentFees.length > 0 ? (
+                                    studentProfile.recentFees.map((f, i) => (
+                                      <div
+                                        key={f.id || i}
+                                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 flex items-center justify-between"
+                                      >
+                                        <div>
+                                          <p className="font-bold text-slate-800 dark:text-slate-200">
+                                            {f.month ? `Month ${f.month}, ${f.year}` : "Tuition Fee"}
+                                          </p>
+                                          <p className="text-[11px] text-slate-400 font-mono">
+                                            Paid: Rs. {Number(f.paidAmount || f.paid_amount || 0).toLocaleString()}
+                                          </p>
+                                        </div>
+                                        <Badge
+                                          variant={
+                                            f.status === "paid" ? "success" : f.status === "overdue" ? "danger" : "warning"
+                                          }
+                                          className="capitalize text-[10px]"
+                                        >
+                                          {f.status}
+                                        </Badge>
+                                      </div>
+                                    ))
+                                  ) : (
+                                    <p className="py-6 text-center text-slate-400">No fee records found.</p>
+                                  )}
+                                </div>
+                              ),
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "results",
+                        label: "Exam Results",
+                        content: (
+                          <div className="space-y-2.5 text-xs">
+                            {Array.isArray(studentProfile.latestResults) && studentProfile.latestResults.length > 0 ? (
+                              studentProfile.latestResults.map((r, i) => (
+                                <div
+                                  key={r.examId || i}
+                                  className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 flex items-center justify-between"
+                                >
+                                  <div>
+                                    <p className="font-bold text-slate-800 dark:text-slate-200">
+                                      {r.examName || "Assessment"}
+                                    </p>
+                                    <p className="text-[11px] text-slate-400">
+                                      Score: {r.obtainedMarks}/{r.totalMarks} ({r.percentage}%)
+                                    </p>
+                                  </div>
+                                  <Badge variant={r.isPassed !== false ? "success" : "danger"}>
+                                    Grade {r.grade || "A"}
                                   </Badge>
                                 </div>
-                              </div>
-                            ))
-                          ) : (
-                            <p className="text-slate-400 py-4 text-center">No exam results recorded yet.</p>
-                          )}
-                        </div>
-                      ),
-                    },
-                  ]}
-                />
-              </div>
+                              ))
+                            ) : (
+                              <p className="py-6 text-center text-slate-400">No published results yet.</p>
+                            )}
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
+              )}
 
-              {/* Drawer Bottom Actions */}
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+              {/* Drawer Footer Buttons */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <Button
+                  size="sm"
                   variant="outline"
-                  className="flex-1 justify-center"
-                  leftIcon={Pencil}
-                  onClick={() => handleOpenEdit(selectedStudentDetail)}
+                  onClick={() => avatarInputRef.current?.click()}
+                  leftIcon={Camera}
+                  className="text-xs"
                 >
-                  Edit Profile
+                  Upload Photo
                 </Button>
-                <Button
-                  variant="primary"
-                  className="flex-1 justify-center"
-                  onClick={() => setSelectedStudentDetail(null)}
-                >
-                  Close
-                </Button>
+
+                <div className="flex space-x-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (studentProfile) handleOpenEditModal(studentProfile);
+                    }}
+                    leftIcon={Pencil}
+                    className="text-xs"
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => setSelectedStudentId(null)}
+                    className="text-xs"
+                  >
+                    Done
+                  </Button>
+                </div>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
-
-      {/* 7. TOAST NOTIFICATION */}
-      <Toast
-        isOpen={toast.isOpen}
-        onClose={() => setToast((prev) => ({ ...prev, isOpen: false }))}
-        type={toast.type}
-        title={toast.title}
-        message={toast.message}
-      />
     </div>
   );
 }

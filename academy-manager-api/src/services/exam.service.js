@@ -33,7 +33,24 @@ async function getAssignedClassIdsForTeacher(academyId, userId) {
 /**
  * Verifies if a teacher has authorization for an exam's class and subject.
  */
-async function verifyTeacherExamAccess(academyId, userId, classId, subjectId = null) {
+async function verifyTeacherExamAccess(academyId, userId, classId, subjectId = null, teacherScope = null) {
+  if (teacherScope) {
+    if (subjectId) {
+      const hasSubject = teacherScope.assignments.some(
+        (a) => a.classId === Number(classId) && a.subjectId === Number(subjectId)
+      );
+      if (!hasSubject) {
+        throw ApiError.forbidden("Access denied: You are not assigned to this subject in this class.");
+      }
+      return;
+    } else {
+      if (!teacherScope.classIds.includes(Number(classId))) {
+        throw ApiError.forbidden("Access denied: You are not assigned to this class.");
+      }
+      return;
+    }
+  }
+
   const teachers = await query(
     `SELECT id FROM teachers WHERE user_id = :userId AND academy_id = :academyId AND is_active = TRUE LIMIT 1`,
     { userId, academyId }
@@ -45,10 +62,13 @@ async function verifyTeacherExamAccess(academyId, userId, classId, subjectId = n
 
   if (subjectId) {
     const rows = await query(
-      `SELECT 1 FROM classes c
-       LEFT JOIN class_subjects cs ON cs.class_id = c.id AND cs.subject_id = :subjectId
-       WHERE c.id = :classId AND c.academy_id = :academyId AND c.deleted_at IS NULL
-         AND (c.teacher_id = :teacherId OR cs.teacher_id = :teacherId)
+      `SELECT 1 FROM class_subjects cs
+       JOIN classes c ON cs.class_id = c.id
+       WHERE cs.class_id = :classId 
+         AND cs.subject_id = :subjectId 
+         AND cs.teacher_id = :teacherId
+         AND c.academy_id = :academyId 
+         AND c.deleted_at IS NULL
        LIMIT 1`,
       { classId, subjectId, teacherId, academyId }
     );
@@ -58,8 +78,9 @@ async function verifyTeacherExamAccess(academyId, userId, classId, subjectId = n
   } else {
     const rows = await query(
       `SELECT 1 FROM classes c
+       LEFT JOIN class_subjects cs ON cs.class_id = c.id
        WHERE c.id = :classId AND c.academy_id = :academyId AND c.deleted_at IS NULL
-         AND c.teacher_id = :teacherId
+         AND (c.teacher_id = :teacherId OR cs.teacher_id = :teacherId)
        LIMIT 1`,
       { classId, teacherId, academyId }
     );
@@ -81,7 +102,9 @@ export async function getExamsList(academyId, user, filters) {
 
   // Teacher role restriction: Only assigned classes
   if (user.role === "teacher") {
-    const assignedClasses = await getAssignedClassIdsForTeacher(academyId, user.id);
+    const assignedClasses = user.teacherScope
+      ? user.teacherScope.classIds
+      : await getAssignedClassIdsForTeacher(academyId, user.id);
     if (assignedClasses.length === 0) {
       return { exams: [], total: 0 };
     }
@@ -277,7 +300,7 @@ export async function getExamDetails(academyId, user, examId) {
 
   // Teacher check
   if (user.role === "teacher") {
-    await verifyTeacherExamAccess(academyId, user.id, exam.class_id);
+    await verifyTeacherExamAccess(academyId, user.id, exam.class_id, null, user.teacherScope);
   }
 
   // 2. Fetch exam subjects
@@ -289,6 +312,25 @@ export async function getExamDetails(academyId, user, examId) {
      ORDER BY es.id ASC`,
     { examId }
   );
+
+  let activeSubjects = subjects;
+  if (user.role === "teacher") {
+    let teacherAssignedSubjectIds = [];
+    if (user.teacherScope) {
+      teacherAssignedSubjectIds = user.teacherScope.assignments
+        .filter((a) => a.classId === Number(exam.class_id))
+        .map((a) => a.subjectId);
+    } else {
+      const tRows = await query(
+        `SELECT cs.subject_id FROM class_subjects cs
+         JOIN teachers t ON cs.teacher_id = t.id
+         WHERE cs.class_id = :classId AND t.user_id = :userId`,
+        { classId: exam.class_id, userId: user.id }
+      );
+      teacherAssignedSubjectIds = tRows.map((r) => Number(r.subject_id));
+    }
+    activeSubjects = subjects.filter((s) => teacherAssignedSubjectIds.includes(Number(s.subject_id)));
+  }
 
   // 3. Compute summary across active students
   const activeStudents = await query(
@@ -409,25 +451,38 @@ export async function getExamDetails(academyId, user, examId) {
       status: exam.status,
       createdAt: exam.created_at,
     },
-    subjects: subjects.map((s) => ({
+    subjects: activeSubjects.map((s) => ({
       examSubjectId: s.exam_subject_id,
       subjectId: s.subject_id,
       subjectName: s.subject_name,
       totalMarks: s.total_marks,
       passingMarks: s.passing_marks,
     })),
-    summary: {
-      totalStudentsInClass: activeStudents.length,
-      evaluatedStudents: studentsWithMarksCount,
-      average: avg,
-      highest,
-      lowest,
-      passedCount,
-      failedCount,
-      passPercentage: passPct,
-      gradeDistribution,
-      topStudents,
-    },
+    summary: user.role === "teacher"
+      ? {
+        totalStudentsInClass: activeStudents.length,
+        evaluatedStudents: null,
+        average: null,
+        highest: null,
+        lowest: null,
+        passedCount: null,
+        failedCount: null,
+        passPercentage: null,
+        gradeDistribution: null,
+        topStudents: [],
+      }
+      : {
+        totalStudentsInClass: activeStudents.length,
+        evaluatedStudents: studentsWithMarksCount,
+        average: avg,
+        highest,
+        lowest,
+        passedCount,
+        failedCount,
+        passPercentage: passPct,
+        gradeDistribution,
+        topStudents,
+      },
   };
 }
 
@@ -545,7 +600,7 @@ export async function getExamSubjectMarks(academyId, user, examId, subjectId) {
   const es = examSubjects[0];
 
   if (user.role === "teacher") {
-    await verifyTeacherExamAccess(academyId, user.id, exam.class_id, es.subject_id);
+    await verifyTeacherExamAccess(academyId, user.id, exam.class_id, es.subject_id, user.teacherScope);
   }
 
   // Active students in class
@@ -626,11 +681,6 @@ export async function saveExamMarks(academyId, user, examId, { subjectId, record
   }
   const exam = exams[0];
 
-  // Publishing lock rule: Cannot edit published exam
-  if (exam.status === "published") {
-    throw ApiError.badRequest("Marks cannot be edited after publishing unless the exam is unpublished first.");
-  }
-
   // 2. Fetch exam subject
   const examSubjects = await query(
     `SELECT es.id AS exam_subject_id, es.subject_id, es.total_marks, es.passing_marks
@@ -644,8 +694,14 @@ export async function saveExamMarks(academyId, user, examId, { subjectId, record
   }
   const es = examSubjects[0];
 
+  // Teacher authorization check: An unassigned teacher must get 403 Forbidden first
   if (user.role === "teacher") {
-    await verifyTeacherExamAccess(academyId, user.id, exam.class_id, es.subject_id);
+    await verifyTeacherExamAccess(academyId, user.id, exam.class_id, es.subject_id, user.teacherScope);
+  }
+
+  // Publishing lock rule: Cannot edit published exam
+  if (exam.status === "published") {
+    throw ApiError.badRequest("Marks cannot be edited after publishing unless the exam is unpublished first.");
   }
 
   // 3. Validate student membership and marks upper bound
@@ -696,7 +752,10 @@ export async function saveExamMarks(academyId, user, examId, { subjectId, record
 
     // Transition exam status to marks_pending if upcoming
     if (exam.status === "upcoming") {
-      await conn.query(`UPDATE exams SET status = 'marks_pending' WHERE id = :examId`, { examId });
+      await conn.query(
+        `UPDATE exams SET status = 'marks_pending' WHERE id = :examId AND academy_id = :academyId`,
+        { examId, academyId }
+      );
     }
   });
 
@@ -842,7 +901,7 @@ export async function getExamResults(academyId, user, examId) {
   const exam = exams[0];
 
   if (user.role === "teacher") {
-    await verifyTeacherExamAccess(academyId, user.id, exam.class_id);
+    await verifyTeacherExamAccess(academyId, user.id, exam.class_id, null, user.teacherScope);
   }
 
   if (user.role === "parent" && exam.status !== "published") {
@@ -858,6 +917,25 @@ export async function getExamResults(academyId, user, examId) {
      ORDER BY es.id ASC`,
     { examId }
   );
+
+  let activeSubjects = subjects;
+  if (user.role === "teacher") {
+    let teacherAssignedSubjectIds = [];
+    if (user.teacherScope) {
+      teacherAssignedSubjectIds = user.teacherScope.assignments
+        .filter((a) => a.classId === Number(exam.class_id))
+        .map((a) => a.subjectId);
+    } else {
+      const tRows = await query(
+        `SELECT cs.subject_id FROM class_subjects cs
+         JOIN teachers t ON cs.teacher_id = t.id
+         WHERE cs.class_id = :classId AND t.user_id = :userId`,
+        { classId: exam.class_id, userId: user.id }
+      );
+      teacherAssignedSubjectIds = tRows.map((r) => Number(r.subject_id));
+    }
+    activeSubjects = subjects.filter((s) => teacherAssignedSubjectIds.includes(Number(s.subject_id)));
+  }
 
   // Active students
   const activeStudents = await query(
@@ -886,12 +964,14 @@ export async function getExamResults(academyId, user, examId) {
   let failedCount = 0;
   const gradeDistribution = { "A+": 0, A: 0, B: 0, C: 0, D: 0, F: 0 };
 
+  const evaluationSubjects = user.role === "teacher" ? activeSubjects : subjects;
+
   for (const st of activeStudents) {
     let studentObtained = 0;
     let failedSubjectsCount = 0;
     const subjectBreakdown = [];
 
-    for (const sub of subjects) {
+    for (const sub of evaluationSubjects) {
       const m = markMap.get(`${sub.exam_subject_id}_${st.id}`);
       const isAbsent = m ? Boolean(m.is_absent) : false;
       const marksObtained = m && !isAbsent && m.marks_obtained !== null ? Number(m.marks_obtained) : null;
@@ -919,35 +999,54 @@ export async function getExamResults(academyId, user, examId) {
       });
     }
 
-    const overallPct = calculatePercentage(studentObtained, examTotalMarks);
-    const overallGrade = calculateGrade(overallPct);
-    const overallPassed = failedSubjectsCount === 0 && overallPct >= 50;
-
-    totalPercentages += overallPct;
-    gradeDistribution[overallGrade] = (gradeDistribution[overallGrade] || 0) + 1;
-    if (overallPassed) {
-      passedCount++;
+    if (user.role === "teacher") {
+      studentRows.push({
+        studentId: st.id,
+        studentName: st.name,
+        rollNo: st.roll_no,
+        fatherName: st.father_name,
+        totalMarks: null,
+        totalObtained: null,
+        percentage: null,
+        grade: null,
+        position: null,
+        status: null,
+        failedSubjectsCount: null,
+        subjects: subjectBreakdown,
+      });
     } else {
-      failedCount++;
-    }
+      const overallPct = calculatePercentage(studentObtained, examTotalMarks);
+      const overallGrade = calculateGrade(overallPct);
+      const overallPassed = failedSubjectsCount === 0 && overallPct >= 50;
 
-    studentRows.push({
-      studentId: st.id,
-      studentName: st.name,
-      rollNo: st.roll_no,
-      fatherName: st.father_name,
-      totalMarks: examTotalMarks,
-      totalObtained: studentObtained,
-      percentage: overallPct,
-      grade: overallGrade,
-      status: overallPassed ? "pass" : "fail",
-      failedSubjectsCount,
-      subjects: subjectBreakdown,
-    });
+      totalPercentages += overallPct;
+      gradeDistribution[overallGrade] = (gradeDistribution[overallGrade] || 0) + 1;
+      if (overallPassed) {
+        passedCount++;
+      } else {
+        failedCount++;
+      }
+
+      studentRows.push({
+        studentId: st.id,
+        studentName: st.name,
+        rollNo: st.roll_no,
+        fatherName: st.father_name,
+        totalMarks: examTotalMarks,
+        totalObtained: studentObtained,
+        percentage: overallPct,
+        grade: overallGrade,
+        status: overallPassed ? "pass" : "fail",
+        failedSubjectsCount,
+        subjects: subjectBreakdown,
+      });
+    }
   }
 
-  // Dense ranking
-  applyDenseRanking(studentRows);
+  // Dense ranking (only for non-teachers)
+  if (user.role !== "teacher") {
+    applyDenseRanking(studentRows);
+  }
 
   const classAvg = studentRows.length > 0 ? Math.round((totalPercentages / studentRows.length) * 10) / 10 : 0;
   const highest = studentRows.length > 0 ? Math.max(...studentRows.map((s) => s.percentage)) : 0;
@@ -966,23 +1065,34 @@ export async function getExamResults(academyId, user, examId) {
       className: exam.class_name,
       classSection: exam.class_section,
     },
-    subjects: subjects.map((s) => ({
+    subjects: activeSubjects.map((s) => ({
       examSubjectId: s.exam_subject_id,
       subjectId: s.subject_id,
       subjectName: s.subject_name,
       totalMarks: s.total_marks,
       passingMarks: s.passing_marks,
     })),
-    summary: {
-      totalStudents: studentRows.length,
-      passedCount,
-      failedCount,
-      passPercentage: passPct,
-      classAverage: classAvg,
-      highest,
-      lowest,
-      gradeDistribution,
-    },
+    summary: user.role === "teacher"
+      ? {
+        totalStudents: studentRows.length,
+        passedCount: null,
+        failedCount: null,
+        passPercentage: null,
+        classAverage: null,
+        highest: null,
+        lowest: null,
+        gradeDistribution: null,
+      }
+      : {
+        totalStudents: studentRows.length,
+        passedCount,
+        failedCount,
+        passPercentage: passPct,
+        classAverage: classAvg,
+        highest,
+        lowest,
+        gradeDistribution,
+      },
     results: studentRows,
   };
 }
@@ -991,6 +1101,10 @@ export async function getExamResults(academyId, user, examId) {
  * 9. Comprehensive student report card payload with attendance, remarks, and historical progress.
  */
 export async function getReportCard(academyId, user, examId, studentId) {
+  if (user.role === "teacher") {
+    throw ApiError.forbidden("Full report cards are for owner and staff only.");
+  }
+
   // 1. Fetch exam
   const exams = await query(
     `SELECT e.*, c.name AS class_name, c.section AS class_section
@@ -1156,10 +1270,10 @@ export async function getReportCard(academyId, user, examId, studentId) {
     progressSeries,
     teacherRemark: remark
       ? {
-          remark: remark.remark,
-          teacherName: remark.teacher_name || "Faculty",
-          updatedAt: remark.created_at,
-        }
+        remark: remark.remark,
+        teacherName: remark.teacher_name || "Faculty",
+        updatedAt: remark.created_at,
+      }
       : null,
   };
 }

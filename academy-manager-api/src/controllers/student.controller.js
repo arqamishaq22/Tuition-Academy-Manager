@@ -5,7 +5,7 @@ import ApiError from "../utils/ApiError.js";
 import studentService from "../services/student.service.js";
 
 export const getAllStudents = asyncHandler(async (req, res) => {
-  const { page, limit, offset, formatMeta } = getPagination(req, 10);
+  const { limit, offset, formatMeta } = getPagination(req, 10);
   const { q, classId, status, feeStatus, sortBy, order } = req.query;
 
   const { students, total } = await studentService.getAllStudents(
@@ -20,7 +20,8 @@ export const getAllStudents = asyncHandler(async (req, res) => {
       limit,
       offset,
     },
-    req.user
+    req.user,
+    req.teacherScope
   );
 
   return sendSuccess(res, students, formatMeta(total));
@@ -30,7 +31,8 @@ export const getStudentById = asyncHandler(async (req, res) => {
   const student = await studentService.getStudentById(
     req.user.academyId,
     req.params.id,
-    req.user
+    req.user,
+    req.teacherScope
   );
   return sendSuccess(res, student);
 });
@@ -121,6 +123,11 @@ export const promoteClass = asyncHandler(async (req, res) => {
   return sendSuccess(res, result);
 });
 
+export const getNextRollNo = asyncHandler(async (req, res) => {
+  const result = await studentService.getNextRollNo(req.user.academyId);
+  return sendSuccess(res, result);
+});
+
 export default {
   getAllStudents,
   getStudentById,
@@ -132,4 +139,5 @@ export default {
   uploadPhoto,
   promoteStudent,
   promoteClass,
+  getNextRollNo,
 };

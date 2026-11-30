@@ -1,0 +1,414 @@
+openapi: 3.0.3
+info:
+  title: Tuition Academy Manager SaaS API
+  description: Multi-tenant tuition academy management platform engineered specifically for Pakistan educational institutions.
+  version: 1.0.0
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local Development Server
+  - url: https://api.tuitionacademymanager.pk/api/v1
+    description: Production Server
+
+paths:
+  /health:
+    get:
+      summary: Service Health Check
+      description: Returns API health, MySQL database latency, process uptime, memory usage, and version.
+      responses:
+        '200':
+          description: Service is healthy.
+          content:
+            application/json:
+              example:
+                success: true
+                message: Operation successful
+                data:
+                  status: healthy
+                  db:
+                    status: connected
+                    latencyMs: 3
+                  uptime: 1420
+                  memory:
+                    rss: 48 MB
+                    heapUsed: 22 MB
+                    heapTotal: 30 MB
+                  version: 1.0.0
+                  timestamp: "2026-11-11T12:00:00.000Z"
+
+  /auth/signup:
+    post:
+      summary: Academy & Owner Registration
+      description: Registers a new tuition academy and provisions the default owner account, subjects, and settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, phone, password, academyName]
+              properties:
+                name: { type: string, example: "Professor Tariq" }
+                email: { type: string, format: email, example: "tariq@apexacademy.edu.pk" }
+                phone: { type: string, example: "03001234567" }
+                password: { type: string, format: password, example: "StrongP@ssw0rd!" }
+                academyName: { type: string, example: "Apex Science Academy" }
+                city: { type: string, example: "Lahore" }
+                subjects:
+                  type: array
+                  items: { type: string }
+                  example: ["Physics", "Mathematics", "Chemistry"]
+      responses:
+        '201':
+          description: Registration successful
+          content:
+            application/json:
+              example:
+                success: true
+                message: "Academy registered successfully"
+                data:
+                  user: { id: 1, name: "Professor Tariq", email: "tariq@apexacademy.edu.pk", role: "owner" }
+                  academy: { id: 1, name: "Apex Science Academy", slug: "apex-science-academy" }
+                  accessToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+  /auth/login:
+    post:
+      summary: User Login
+      description: Authenticates owner, staff, or teacher and issues JWT accessToken and HttpOnly refreshToken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, example: "tariq@apexacademy.edu.pk" }
+                password: { type: string, example: "StrongP@ssw0rd!" }
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  user: { id: 1, name: "Professor Tariq", role: "owner" }
+                  academy: { id: 1, name: "Apex Science Academy" }
+                  accessToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+  /auth/parent-login:
+    post:
+      summary: Parent Portal Login
+      description: Authenticates parent users using registered Pakistani mobile number and password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, password]
+              properties:
+                phone: { type: string, example: "03001234567" }
+                password: { type: string, example: "Parent@1234" }
+      responses:
+        '200':
+          description: Parent authenticated successfully
+
+  /auth/refresh:
+    post:
+      summary: Refresh Access Token
+      description: Rotates the refresh token stored in HttpOnly cookie and issues a fresh access token.
+      responses:
+        '200':
+          description: Token refreshed
+          content:
+            application/json:
+              example:
+                success: true
+                data: { accessToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." }
+
+  /auth/logout:
+    post:
+      summary: Logout
+      description: Revokes the active refresh token and clears session cookies.
+      responses:
+        '200':
+          description: Logged out successfully
+
+  /auth/me:
+    get:
+      summary: Current Session Profile
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Current user identity and academy details
+
+  /students:
+    get:
+      summary: List Students
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: classId
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive, struck_off, graduated] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 10 }
+      responses:
+        '200':
+          description: Paginated list of students
+    post:
+      summary: Enroll New Student
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, fatherName, classId, parentPhone]
+              properties:
+                name: { type: string, example: "Bilal Ahmed" }
+                fatherName: { type: string, example: "Ahmed Raza" }
+                classId: { type: integer, example: 1 }
+                parentPhone: { type: string, example: "03001234567" }
+                gender: { type: string, enum: [male, female, other], default: male }
+                monthlyFee: { type: number, example: 4500 }
+                discount: { type: number, default: 0 }
+      responses:
+        '201':
+          description: Student enrolled successfully
+
+  /students/{id}:
+    get:
+      summary: Get Student by ID
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Student record details
+    put:
+      summary: Update Student
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Student updated successfully
+    delete:
+      summary: Soft Delete Student
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Student deleted successfully
+
+  /classes:
+    get:
+      summary: List Classes
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: List of classes with student counts
+    post:
+      summary: Create Class
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201':
+          description: Class created successfully
+
+  /teachers:
+    get:
+      summary: List Teachers
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: List of faculty members
+    post:
+      summary: Register Teacher
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201':
+          description: Teacher profile created
+
+  /attendance/mark:
+    post:
+      summary: Bulk Save Attendance
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [classId, date, records]
+              properties:
+                classId: { type: integer, example: 1 }
+                date: { type: string, example: "2026-11-11" }
+                records:
+                  type: array
+                  items:
+                    type: object
+                    required: [studentId, status]
+                    properties:
+                      studentId: { type: integer, example: 1 }
+                      status: { type: string, enum: [present, absent, late, leave] }
+      responses:
+        '201':
+          description: Attendance saved successfully
+
+  /fees/generate:
+    post:
+      summary: Bulk Generate Invoices
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [month, year]
+              properties:
+                month: { type: integer, minimum: 1, maximum: 12, example: 11 }
+                year: { type: integer, example: 2026 }
+                classId: { type: integer, nullable: true }
+      responses:
+        '201':
+          description: Monthly fee generation summary
+
+  /fees/payments:
+    post:
+      summary: Collect Fee Payment
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                feeId: { type: integer, example: 1 }
+                studentId: { type: integer, nullable: true }
+                amount: { type: number, example: 3500 }
+                method: { type: string, enum: [cash, bank_transfer, easypaisa, jazzcash, cheque], default: cash }
+                note: { type: string, nullable: true }
+      responses:
+        '201':
+          description: Payment collected and receipt issued
+
+  /exams:
+    get:
+      summary: List Examinations
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: List of exams with grading progress
+    post:
+      summary: Create Examination
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201':
+          description: Exam scheduled
+
+  /exams/{id}/marks:
+    get:
+      summary: Get Exam Subject Marks Roster
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: subjectId
+          in: query
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Marks entry sheet
+    post:
+      summary: Bulk Save Exam Marks
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Marks recorded
+
+  /dashboard/overview:
+    get:
+      summary: Dashboard Analytics Overview
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Aggregated KPI cards with month-over-month growth
+
+  /parent/children:
+    get:
+      summary: Parent Children Roster
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: List of children enrolled with live attendance % and fee status
+
+  /notices:
+    get:
+      summary: List Academy Notices
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Notice board announcements
+    post:
+      summary: Create Notice
+      security: [{ BearerAuth: [] }]
+      responses:
+        '201':
+          description: Announcement published
+
+  /settings:
+    get:
+      summary: Get Academy Settings
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Academy configuration profile
+
+  /reminders/fees/preview:
+    post:
+      summary: Preview WhatsApp Fee Reminders
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Formatted WhatsApp wa.me links with template substitutions
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+

@@ -17,6 +17,14 @@ export const recentActivityQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 
+export const loginActivityQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  page: z.coerce.number().int().min(1).default(1),
+  role: z.string().optional(),
+  date: z.string().optional(),
+  search: z.string().optional(),
+});
+
 // Route schemas for validate middleware
 export const feesTrendRouteSchema = z.object({
   query: feesTrendQuerySchema,
@@ -34,14 +42,20 @@ export const recentActivityRouteSchema = z.object({
   query: recentActivityQuerySchema,
 });
 
+export const loginActivityRouteSchema = z.object({
+  query: loginActivityQuerySchema,
+});
+
 export default {
   feesTrendQuerySchema,
   feeStatusQuerySchema,
   feesDueQuerySchema,
   recentActivityQuerySchema,
+  loginActivityQuerySchema,
   feesTrendRouteSchema,
   feeStatusRouteSchema,
   feesDueRouteSchema,
   recentActivityRouteSchema,
+  loginActivityRouteSchema,
 };
 

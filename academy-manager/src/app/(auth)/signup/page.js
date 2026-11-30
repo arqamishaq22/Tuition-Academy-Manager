@@ -23,6 +23,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Toast } from "@/components/ui/Toast";
+import { useAuth } from "@/context/AuthContext";
+import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 // Pakistani cities for academy location
@@ -62,6 +64,7 @@ const subjectOptions = [
 
 export default function SignupPage() {
   const router = useRouter();
+  const { signup } = useAuth();
 
   // Wizard Step (1: You, 2: Academy)
   const [currentStep, setCurrentStep] = useState(1);
@@ -159,15 +162,24 @@ export default function SignupPage() {
     }
   };
 
-  const handleFinalSubmit = (e) => {
+  const handleFinalSubmit = async (e) => {
     e.preventDefault();
     if (!validateStep2()) return;
 
     setIsLoading(true);
+    setErrors({});
+    try {
+      const res = await signup({
+        name: fullName.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        password,
+        academyName: academyName.trim(),
+        city,
+        studentsRange: studentRange,
+        subjects: selectedSubjects,
+      });
 
-    // Simulate account setup delay
-    setTimeout(() => {
-      setIsLoading(false);
       setToast({
         isOpen: true,
         type: "success",
@@ -175,11 +187,30 @@ export default function SignupPage() {
         message: `Welcome ${fullName}! Setting up ${academyName}... Redirecting to dashboard.`,
       });
 
-      // Redirect to /dashboard
       setTimeout(() => {
         router.push("/dashboard");
-      }, 900);
-    }, 1100);
+      }, 800);
+    } catch (err) {
+      setIsLoading(false);
+      if (err instanceof ApiError && err.fieldErrors?.length) {
+        const map = {};
+        err.fieldErrors.forEach((fe) => {
+          map[fe.field] = fe.message;
+        });
+        setErrors(map);
+        // If error belongs to step 1, switch back to step 1
+        if (map.name || map.email || map.phone || map.password) {
+          setCurrentStep(1);
+        }
+      } else {
+        setToast({
+          isOpen: true,
+          type: "error",
+          title: "Registration Failed",
+          message: err.message || "Failed to create academy account. Please try again.",
+        });
+      }
+    }
   };
 
   return (

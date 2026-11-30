@@ -1,14 +1,17 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { roleGuard } from "../middleware/roleGuard.js";
+import { attachTeacherScope } from "../middleware/attachTeacherScope.js";
 import { validate } from "../middleware/validate.js";
-import { uploadCsv, uploadStudentPhoto } from "../middleware/upload.js";
+import { uploadCsv, uploadStudentPhoto, validateRealFileType } from "../middleware/upload.js";
+import { bulkAndExportRateLimiter } from "../middleware/rateLimiters.js";
 import {
   createStudentSchema,
-  updateStudentSchema,
-  promoteStudentSchema,
+  updateStudentRouteSchema,
+  promoteStudentRouteSchema,
   promoteClassSchema,
 } from "../validators/student.validator.js";
+import { idParamSchema } from "../validators/common.validator.js";
 import studentController from "../controllers/student.controller.js";
 
 const router = Router();
@@ -20,6 +23,7 @@ router.use(authenticate);
 router.get(
   "/export",
   roleGuard("owner", "staff"),
+  bulkAndExportRateLimiter,
   studentController.exportStudents
 );
 
@@ -27,7 +31,9 @@ router.get(
 router.post(
   "/bulk-import",
   roleGuard("owner", "staff"),
+  bulkAndExportRateLimiter,
   uploadCsv.single("file"),
+  validateRealFileType,
   studentController.bulkImport
 );
 
@@ -43,13 +49,23 @@ router.post(
 router.get(
   "/",
   roleGuard("owner", "staff", "teacher"),
+  attachTeacherScope(),
   studentController.getAllStudents
+);
+
+// 4b. Get next available roll number
+router.get(
+  "/next-roll-no",
+  roleGuard("owner", "staff"),
+  studentController.getNextRollNo
 );
 
 // 5. Get single student details (Teacher has scoped read-only access)
 router.get(
   "/:id",
   roleGuard("owner", "staff", "teacher"),
+  attachTeacherScope(),
+  validate(idParamSchema),
   studentController.getStudentById
 );
 
@@ -65,13 +81,13 @@ router.post(
 router.put(
   "/:id",
   roleGuard("owner", "staff"),
-  validate(updateStudentSchema),
+  validate(updateStudentRouteSchema),
   studentController.updateStudent
 );
 router.patch(
   "/:id",
   roleGuard("owner", "staff"),
-  validate(updateStudentSchema),
+  validate(updateStudentRouteSchema),
   studentController.updateStudent
 );
 
@@ -79,6 +95,7 @@ router.patch(
 router.delete(
   "/:id",
   roleGuard("owner", "staff"),
+  validate(idParamSchema),
   studentController.deleteStudent
 );
 
@@ -86,7 +103,9 @@ router.delete(
 router.post(
   "/:id/photo",
   roleGuard("owner", "staff"),
+  validate(idParamSchema),
   uploadStudentPhoto.single("photo"),
+  validateRealFileType,
   studentController.uploadPhoto
 );
 
@@ -94,7 +113,7 @@ router.post(
 router.post(
   "/:id/promote",
   roleGuard("owner", "staff"),
-  validate(promoteStudentSchema),
+  validate(promoteStudentRouteSchema),
   studentController.promoteStudent
 );
 

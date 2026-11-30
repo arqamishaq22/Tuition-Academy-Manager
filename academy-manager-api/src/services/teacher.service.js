@@ -279,8 +279,9 @@ export async function updateTeacher(academyId, teacherId, data, currentUserId = 
       }
 
       if (userUpdates.length > 0) {
+        userParams.academyId = academyId;
         await conn.query(
-          `UPDATE users SET ${userUpdates.join(", ")} WHERE id = :userId`,
+          `UPDATE users SET ${userUpdates.join(", ")} WHERE id = :userId AND academy_id = :academyId`,
           userParams
         );
       }
@@ -315,9 +316,10 @@ export async function deleteTeacher(academyId, teacherId, currentUserId = null) 
 
   // Deactivate linked user account if exists
   if (teacher.user_id) {
-    await query(`UPDATE users SET is_active = FALSE WHERE id = :userId`, {
-      userId: teacher.user_id,
-    });
+    await query(
+      `UPDATE users SET is_active = FALSE WHERE id = :userId AND academy_id = :academyId`,
+      { userId: teacher.user_id, academyId }
+    );
   }
 
   // Clear class teacher references

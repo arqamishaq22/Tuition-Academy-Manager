@@ -109,6 +109,7 @@ router.post(
 // 11. POST /reset-password
 router.post(
   "/reset-password",
+  authRateLimiter,
   validate(resetPasswordSchema),
   authController.resetPassword
 );

@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { query, withTransaction } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import { clearDashboardCache } from "../utils/cache.js";
-import { normalizePakistaniPhone, formatPakistaniPhone } from "../utils/phone.js";
+import { normalizePakistaniPhone } from "../utils/phone.js";
 
 /**
  * Helper to get assigned class IDs for a teacher.
@@ -47,7 +47,7 @@ function calculateGrade(percentage) {
 // ============================================================================
 // 1. GET ALL STUDENTS
 // ============================================================================
-export async function getAllStudents(academyId, options = {}, user = null) {
+export async function getAllStudents(academyId, options = {}, user = null, teacherScope = null) {
   const {
     q,
     classId,
@@ -60,11 +60,21 @@ export async function getAllStudents(academyId, options = {}, user = null) {
   } = options;
 
   let assignedClassIds = null;
-  if (user && user.role === "teacher") {
+  if (teacherScope) {
+    assignedClassIds = teacherScope.classIds;
+    if (assignedClassIds.length === 0) {
+      return { students: [], total: 0 };
+    }
+  } else if (user && user.role === "teacher") {
     assignedClassIds = await getTeacherAssignedClassIds(academyId, user.id);
     if (assignedClassIds.length === 0) {
       return { students: [], total: 0 };
     }
+  }
+
+  // If a specific classId was requested, ensure teacher is assigned to it
+  if (assignedClassIds && classId && !assignedClassIds.includes(parseInt(classId, 10))) {
+    return { students: [], total: 0 };
   }
 
   const whereClauses = ["s.academy_id = :academyId", "s.deleted_at IS NULL"];
@@ -130,27 +140,42 @@ export async function getAllStudents(academyId, options = {}, user = null) {
     SELECT 
       s.id,
       s.academy_id,
+      s.academy_id AS academyId,
       s.class_id,
+      s.class_id AS classId,
       s.roll_no,
+      s.roll_no AS rollNo,
+      s.roll_no AS rollNumber,
       s.name,
       s.father_name,
+      s.father_name AS fatherName,
       s.gender,
       s.date_of_birth,
+      s.date_of_birth AS dateOfBirth,
       s.phone,
       s.parent_phone,
+      s.parent_phone AS parentPhone,
       s.address,
       s.monthly_fee,
+      s.monthly_fee AS monthlyFee,
       s.discount,
       s.photo_url,
+      s.photo_url AS photoUrl,
       s.admission_date,
+      s.admission_date AS admissionDate,
       s.status,
       s.created_at,
+      s.created_at AS createdAt,
       c.name AS class_name,
+      c.name AS className,
       c.section AS class_section,
+      c.section AS classSection,
       COALESCE(cur_fee.status, 'unbilled') AS current_month_fee_status,
+      COALESCE(cur_fee.status, 'unbilled') AS feeStatus,
       cur_fee.amount AS current_month_fee_amount,
       cur_fee.paid_amount AS current_month_fee_paid,
-      COALESCE(att.attendance_percentage, 0) AS attendance_percentage
+      COALESCE(att.attendance_percentage, 0) AS attendance_percentage,
+      COALESCE(att.attendance_percentage, 0) AS attendanceRate
     FROM students s
     JOIN classes c ON s.class_id = c.id
     LEFT JOIN fees cur_fee 
@@ -181,21 +206,31 @@ export async function getAllStudents(academyId, options = {}, user = null) {
 // ============================================================================
 // 2. GET STUDENT BY ID
 // ============================================================================
-export async function getStudentById(academyId, studentId, user = null) {
+export async function getStudentById(academyId, studentId, user = null, teacherScope = null) {
+  let isTeacher = false;
+  let teacherAssignedClassIds = null;
+
+  if (teacherScope) {
+    isTeacher = true;
+    teacherAssignedClassIds = teacherScope.classIds;
+  } else if (user && user.role === "teacher") {
+    isTeacher = true;
+    teacherAssignedClassIds = await getTeacherAssignedClassIds(academyId, user.id);
+  }
+
   // If teacher, ensure student belongs to an assigned class
-  if (user && user.role === "teacher") {
-    const assignedClassIds = await getTeacherAssignedClassIds(academyId, user.id);
-    if (assignedClassIds.length === 0) {
-      throw ApiError.notFound("Student record not found or not assigned to your classes.");
+  if (isTeacher) {
+    if (!teacherAssignedClassIds || teacherAssignedClassIds.length === 0) {
+      throw ApiError.notFound("Student record not found.");
     }
     const check = await query(
-      `SELECT id FROM students WHERE id = :studentId AND academy_id = :academyId AND class_id IN (${assignedClassIds.join(
+      `SELECT id, class_id FROM students WHERE id = :studentId AND academy_id = :academyId AND class_id IN (${teacherAssignedClassIds.join(
         ","
       )}) AND deleted_at IS NULL LIMIT 1`,
       { studentId, academyId }
     );
     if (!check || check.length === 0) {
-      throw ApiError.notFound("Student record not found or not assigned to your classes.");
+      throw ApiError.notFound("Student record not found.");
     }
   }
 
@@ -203,12 +238,22 @@ export async function getStudentById(academyId, studentId, user = null) {
   const studentRows = await query(
     `SELECT 
        s.*,
+       s.roll_no AS rollNo,
+       s.roll_no AS rollNumber,
+       s.father_name AS fatherName,
+       s.parent_phone AS parentPhone,
+       s.monthly_fee AS monthlyFee,
+       s.date_of_birth AS dateOfBirth,
+       s.admission_date AS admissionDate,
        c.name AS class_name,
+       c.name AS className,
        c.section AS class_section,
+       c.section AS classSection,
        c.timing_start,
        c.timing_end,
        c.monthly_fee AS default_class_fee,
-       t.name AS class_teacher_name
+       t.name AS class_teacher_name,
+       t.name AS classTeacherName
      FROM students s
      JOIN classes c ON s.class_id = c.id
      LEFT JOIN teachers t ON c.teacher_id = t.id
@@ -246,18 +291,31 @@ export async function getStudentById(academyId, studentId, user = null) {
     attendance_percentage: 0,
   };
 
-  // 3. Last 6 fee records
-  const feeRecords = await query(
-    `SELECT 
-       id, month, year, amount, paid_amount, due_date, status, late_fee, created_at
-     FROM fees
-     WHERE student_id = :studentId AND academy_id = :academyId
-     ORDER BY year DESC, month DESC
-     LIMIT 6`,
-    { studentId, academyId }
-  );
+  // 3. Last 6 fee records (Never expose fee records to teachers)
+  let feeRecords = [];
+  if (!isTeacher) {
+    feeRecords = await query(
+      `SELECT 
+         id, month, year, amount, paid_amount, due_date, status, late_fee, created_at
+       FROM fees
+       WHERE student_id = :studentId AND academy_id = :academyId
+       ORDER BY year DESC, month DESC
+       LIMIT 6`,
+      { studentId, academyId }
+    );
+  }
 
-  // 4. Latest exam results
+  // 4. Latest exam results (Filtered to teacher's subjects if teacher)
+  let examSubjectFilter = "";
+  if (isTeacher) {
+    const assignedSubjectIds = teacherScope?.subjectIds || [];
+    if (assignedSubjectIds.length > 0) {
+      examSubjectFilter = ` AND es.subject_id IN (${assignedSubjectIds.join(",")})`;
+    } else {
+      examSubjectFilter = ` AND 1 = 0`;
+    }
+  }
+
   const examResults = await query(
     `SELECT 
        e.name AS exam_name,
@@ -271,7 +329,7 @@ export async function getStudentById(academyId, studentId, user = null) {
      JOIN exam_subjects es ON m.exam_subject_id = es.id
      JOIN exams e ON es.exam_id = e.id
      JOIN subjects sub ON es.subject_id = sub.id
-     WHERE m.student_id = :studentId AND m.academy_id = :academyId
+     WHERE m.student_id = :studentId AND m.academy_id = :academyId ${examSubjectFilter}
      ORDER BY e.start_date DESC, sub.name ASC
      LIMIT 10`,
     { studentId, academyId }
@@ -292,6 +350,12 @@ export async function getStudentById(academyId, studentId, user = null) {
     { studentId }
   );
 
+  if (isTeacher) {
+    student.monthly_fee = null;
+    student.monthlyFee = null;
+    student.default_class_fee = null;
+  }
+
   return {
     ...student,
     attendanceSummary,
@@ -305,7 +369,7 @@ export async function getStudentById(academyId, studentId, user = null) {
 // 3. CREATE STUDENT (Transaction, Capacity Check, Auto Roll No, Parent Account)
 // ============================================================================
 export async function createStudent(academyId, data, currentUserId = null) {
-  return await withTransaction(async (conn) => {
+  const result = await withTransaction(async (conn) => {
     // 0. Verify Academy Plan and Enforce Student Limit
     const [academyRows] = await conn.query(
       `SELECT plan FROM academies WHERE id = :academyId LIMIT 1`,
@@ -369,25 +433,27 @@ export async function createStudent(academyId, data, currentUserId = null) {
         : cls.monthly_fee;
 
     // 3. Determine or Auto-Generate Roll Number
-    let rollNo = data.rollNo ? data.rollNo.trim() : "";
+    let rollNo = data.rollNo ? String(data.rollNo).trim() : "";
     if (!rollNo) {
       const [maxRows] = await conn.query(
         `SELECT MAX(CAST(roll_no AS UNSIGNED)) AS max_roll 
          FROM students 
-         WHERE academy_id = :academyId AND roll_no REGEXP '^[0-9]+$'`,
+         WHERE academy_id = :academyId AND roll_no REGEXP '^[0-9]+$' AND deleted_at IS NULL`,
         { academyId }
       );
       const maxRoll = maxRows[0]?.max_roll;
-      rollNo = maxRoll ? String(maxRoll + 1) : "1001";
-    } else {
-      // Check roll number uniqueness
-      const [existingRoll] = await conn.query(
-        `SELECT id FROM students WHERE academy_id = :academyId AND roll_no = :rollNo AND deleted_at IS NULL LIMIT 1`,
-        { academyId, rollNo }
-      );
-      if (existingRoll && existingRoll.length > 0) {
-        throw ApiError.conflict(`Roll number '${rollNo}' is already assigned in this academy.`);
-      }
+      rollNo = (maxRoll !== null && maxRoll !== undefined && maxRoll > 0) ? String(maxRoll + 1) : "1";
+    }
+
+    // Check roll number uniqueness across the academy
+    const [existingRoll] = await conn.query(
+      `SELECT id, name FROM students WHERE academy_id = :academyId AND roll_no = :rollNo AND deleted_at IS NULL LIMIT 1`,
+      { academyId, rollNo }
+    );
+    if (existingRoll && existingRoll.length > 0) {
+      throw ApiError.conflict(`Roll number '${rollNo}' is already assigned to student '${existingRoll[0].name}'.`, [
+        { field: "rollNo", message: `Roll number '${rollNo}' is already assigned to ${existingRoll[0].name}. Please use the next roll number.` },
+      ]);
     }
 
     // 4. Normalize Parent Phone
@@ -425,19 +491,24 @@ export async function createStudent(academyId, data, currentUserId = null) {
 
     // 6. Automatically create or link Parent User Account
     let parentUserId = null;
+    const cleanPhone = parentPhone.replace(/[^0-9]/g, "");
     const [existingParents] = await conn.query(
       `SELECT id FROM users 
-       WHERE academy_id = :academyId AND phone = :parentPhone AND role = 'parent' AND deleted_at IS NULL LIMIT 1`,
-      { academyId, parentPhone }
+       WHERE academy_id = :academyId 
+         AND (phone = :parentPhone OR REPLACE(REPLACE(phone, '-', ''), ' ', '') = :cleanPhone) 
+         AND role = 'parent' 
+         AND deleted_at IS NULL 
+       LIMIT 1`,
+      { academyId, parentPhone, cleanPhone }
     );
 
     if (existingParents && existingParents.length > 0) {
       parentUserId = existingParents[0].id;
     } else {
-      // Create new parent user with temporary password
-      const tempPassword = "Parent@1234";
-      const passwordHash = await bcrypt.hash(tempPassword, 12);
-      const parentEmail = `parent.${parentPhone}.${Date.now()}@academy${academyId}.local`;
+      // Create new parent user with default password
+      const tempPassword = "Demo@1234";
+      const passwordHash = await bcrypt.hash(tempPassword, 10);
+      const parentEmail = `parent.${cleanPhone || Date.now()}.${Date.now()}@academy${academyId}.local`;
 
       const [parentUserResult] = await conn.query(
         `INSERT INTO users (
@@ -539,13 +610,16 @@ export async function updateStudent(academyId, studentId, data, currentUserId = 
     }
 
     // 3. If roll number changed, verify uniqueness
-    if (data.rollNo && data.rollNo !== currentStudent.roll_no) {
+    if (data.rollNo && String(data.rollNo).trim() !== currentStudent.roll_no) {
+      const targetRoll = String(data.rollNo).trim();
       const [duplicate] = await conn.query(
-        `SELECT id FROM students WHERE academy_id = :academyId AND roll_no = :rollNo AND id != :studentId AND deleted_at IS NULL LIMIT 1`,
-        { academyId, rollNo: data.rollNo, studentId }
+        `SELECT id, name FROM students WHERE academy_id = :academyId AND roll_no = :rollNo AND id != :studentId AND deleted_at IS NULL LIMIT 1`,
+        { academyId, rollNo: targetRoll, studentId }
       );
       if (duplicate && duplicate.length > 0) {
-        throw ApiError.conflict(`Roll number '${data.rollNo}' is already taken.`);
+        throw ApiError.conflict(`Roll number '${targetRoll}' is already assigned to student '${duplicate[0].name}'.`, [
+          { field: "rollNo", message: `Roll number '${targetRoll}' is already assigned to ${duplicate[0].name}.` },
+        ]);
       }
     }
 
@@ -732,7 +806,7 @@ export async function bulkImportStudents(academyId, csvBuffer, currentUserId = n
       const monthlyFee = !isNaN(rawFee) && rawFee > 0 ? rawFee : matchedClass.monthly_fee;
 
       try {
-        const [insertRes] = await conn.query(
+        const [insertResult] = await conn.query(
           `INSERT INTO students (
              academy_id, class_id, roll_no, name, father_name, gender, parent_phone, phone, monthly_fee, admission_date, status
            ) VALUES (
@@ -749,6 +823,52 @@ export async function bulkImportStudents(academyId, csvBuffer, currentUserId = n
             phone: rawPhone ? normalizePakistaniPhone(rawPhone) : null,
             monthlyFee,
           }
+        );
+
+        const newStudentId = insertResult.insertId;
+
+        // Create or reuse Parent User Account and link to student
+        const cleanParentPhone = parentPhone.replace(/[^0-9]/g, "");
+        const [existingParents] = await conn.query(
+          `SELECT id FROM users 
+           WHERE academy_id = :academyId 
+             AND (phone = :parentPhone OR REPLACE(REPLACE(phone, '-', ''), ' ', '') = :cleanParentPhone) 
+             AND role = 'parent' 
+             AND deleted_at IS NULL 
+           LIMIT 1`,
+          { academyId, parentPhone, cleanParentPhone }
+        );
+
+        let parentUserId = null;
+        if (existingParents && existingParents.length > 0) {
+          parentUserId = existingParents[0].id;
+        } else {
+          const tempPassword = "Demo@1234";
+          const passwordHash = await bcrypt.hash(tempPassword, 10);
+          const parentEmail = `parent.${cleanParentPhone || Date.now()}.${Date.now()}_${rowNumber}@academy${academyId}.local`;
+
+          const [parentUserResult] = await conn.query(
+            `INSERT INTO users (
+               academy_id, name, email, phone, password_hash, role, is_active
+             ) VALUES (
+               :academyId, :name, :email, :phone, :passwordHash, 'parent', TRUE
+             )`,
+            {
+              academyId,
+              name: `${fatherName} (Parent)`,
+              email: parentEmail,
+              phone: parentPhone,
+              passwordHash,
+            }
+          );
+          parentUserId = parentUserResult.insertId;
+        }
+
+        await conn.query(
+          `INSERT INTO parent_students (parent_user_id, student_id)
+           VALUES (:parentUserId, :studentId)
+           ON DUPLICATE KEY UPDATE student_id = student_id`,
+          { parentUserId, studentId: newStudentId }
         );
 
         report.inserted++;
@@ -832,7 +952,7 @@ export async function exportStudentsCsv(academyId) {
 // 8. UPDATE STUDENT PHOTO
 // ============================================================================
 export async function updateStudentPhoto(academyId, studentId, filename, currentUserId = null) {
-  const student = await getStudentById(academyId, studentId);
+  const _student = await getStudentById(academyId, studentId);
   const photoUrl = `/uploads/students/${filename}`;
 
   await query(
@@ -971,6 +1091,21 @@ export async function promoteClass(academyId, currentClassId, targetClassId, cur
   });
 }
 
+// ============================================================================
+// 11. GET NEXT AVAILABLE ROLL NUMBER
+// ============================================================================
+export async function getNextRollNo(academyId) {
+  const rows = await query(
+    `SELECT MAX(CAST(roll_no AS UNSIGNED)) AS max_roll 
+     FROM students 
+     WHERE academy_id = :academyId AND roll_no REGEXP '^[0-9]+$' AND deleted_at IS NULL`,
+    { academyId }
+  );
+  const maxRoll = rows[0]?.max_roll;
+  const nextRollNo = (maxRoll !== null && maxRoll !== undefined && maxRoll > 0) ? String(maxRoll + 1) : "1";
+  return { nextRollNo };
+}
+
 export default {
   getAllStudents,
   getStudentById,
@@ -982,4 +1117,5 @@ export default {
   updateStudentPhoto,
   promoteStudent,
   promoteClass,
+  getNextRollNo,
 };

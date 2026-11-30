@@ -4,12 +4,17 @@ import cors from "cors";
 import compression from "compression";
 import morgan from "morgan";
 import cookieParser from "cookie-parser";
-import rateLimit from "express-rate-limit";
+import swaggerUi from "swagger-ui-express";
+import YAML from "yamljs";
+import fs from "fs";
+import path from "path";
 
 import env from "./config/env.js";
 import routes from "./routes/index.js";
 import notFound from "./middleware/notFound.js";
 import errorHandler from "./middleware/errorHandler.js";
+import { globalRateLimiter } from "./middleware/rateLimiters.js";
+import logger from "./utils/logger.js";
 
 // Initialize Express application
 const app = express();
@@ -23,9 +28,21 @@ app.use(helmet());
  * 2. Cross-Origin Resource Sharing (CORS)
  * Allows requests from CLIENT_URL with credentials (cookies / auth headers)
  */
+const allowedOrigins = (env.CLIENT_URL || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: env.CLIENT_URL,
+    origin: (origin, callback) => {
+      // Allow non-browser requests or same-origin requests with no Origin header
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS origin '${origin}' is not allowed`));
+    },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
@@ -57,19 +74,7 @@ app.use(cookieParser());
 
 /**
  * 7. Global Rate Limiter
- * 100 requests per 15 minutes per client IP to safeguard against brute force / DoS
  */
-const globalRateLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per windowMs
-  standardHeaders: true, // Return rate limit info in `RateLimit-*` headers
-  legacyHeaders: false, // Disable `X-RateLimit-*` headers
-  message: {
-    success: false,
-    message: "Too many requests from this IP address. Please try again after 15 minutes.",
-    errors: [{ message: "Rate limit exceeded. Max 100 requests per 15 minutes." }],
-  },
-});
 app.use(globalRateLimiter);
 
 /**
@@ -86,17 +91,42 @@ app.use(
 );
 
 /**
- * 8. Mount Main API Routes under /api/v1
+ * 8. Interactive OpenAPI / Swagger Documentation
+ * Enabled in non-production environments OR when ENABLE_SWAGGER=true
+ */
+const shouldEnableSwagger = env.NODE_ENV !== "production" || env.ENABLE_SWAGGER;
+if (shouldEnableSwagger) {
+  const swaggerPath = path.resolve(process.cwd(), "docs/openapi.yaml");
+  if (fs.existsSync(swaggerPath)) {
+    try {
+      const swaggerDocument = YAML.load(swaggerPath);
+      app.use(
+        "/api/docs",
+        swaggerUi.serve,
+        swaggerUi.setup(swaggerDocument, {
+          customSiteTitle: "Academy Manager API Documentation",
+          customCss: ".swagger-ui .topbar { display: none }",
+        })
+      );
+      logger.info("✓ OpenAPI Swagger UI available at /api/docs");
+    } catch (err) {
+      logger.warn(`Failed to initialize Swagger UI: ${err.message}`);
+    }
+  }
+}
+
+/**
+ * 9. Mount Main API Routes under /api/v1
  */
 app.use("/api/v1", routes);
 
 /**
- * 9. 404 Catch-All Not Found Middleware
+ * 10. 404 Catch-All Not Found Middleware
  */
 app.use(notFound);
 
 /**
- * 10. Global Centralized Error Handler
+ * 11. Global Centralized Error Handler
  */
 app.use(errorHandler);
 

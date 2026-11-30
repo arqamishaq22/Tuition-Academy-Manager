@@ -263,12 +263,12 @@ export async function getTeamList(academyId) {
     createdAt: r.created_at,
     teacherProfile: r.role === "teacher"
       ? {
-          teacherId: r.teacher_id,
-          qualification: r.qualification,
-          subject: r.subject,
-          salary: r.salary,
-          joinedOn: r.joined_on,
-        }
+        teacherId: r.teacher_id,
+        qualification: r.qualification,
+        subject: r.subject,
+        salary: r.salary,
+        joinedOn: r.joined_on,
+      }
       : null,
   }));
 }
@@ -382,7 +382,7 @@ export async function inviteTeamMember(academyId, data, currentUserId) {
  * @param {number} currentUserId
  * @returns {Promise<object>}
  */
-export async function updateTeamMember(academyId, targetUserId, data, currentUserId) {
+export async function updateTeamMember(academyId, targetUserId, data, _currentUserId) {
   const tId = Number(targetUserId);
 
   const users = await query(
@@ -451,7 +451,7 @@ export async function updateTeamMember(academyId, targetUserId, data, currentUse
  * @param {number} currentUserId
  * @returns {Promise<{ message: string, userId: number }>}
  */
-export async function deleteTeamMember(academyId, targetUserId, currentUserId) {
+export async function deleteTeamMember(academyId, targetUserId, _currentUserId) {
   const tId = Number(targetUserId);
 
   const users = await query(

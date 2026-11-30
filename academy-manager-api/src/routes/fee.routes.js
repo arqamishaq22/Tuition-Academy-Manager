@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { roleGuard } from "../middleware/roleGuard.js";
 import { validate } from "../middleware/validate.js";
+import { bulkAndExportRateLimiter } from "../middleware/rateLimiters.js";
 import {
   generateFeesRouteSchema,
   collectPaymentRouteSchema,
@@ -50,6 +51,7 @@ router.get(
 // 4. GET /export - CSV export of the fee ledger
 router.get(
   "/export",
+  bulkAndExportRateLimiter,
   validate(exportRouteSchema),
   feeController.exportFeesCsv
 );

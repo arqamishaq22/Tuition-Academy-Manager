@@ -1,207 +1,354 @@
 {
   "info": {
-    "name": "Academy Manager API - Authentication Module",
-    "description": "Postman Collection for Tuition Academy Manager Authentication endpoints.",
+    "name": "Tuition Academy Manager SaaS API",
+    "description": "Production Postman collection for Tuition Academy Manager SaaS. Supports local and production environments.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://localhost:5000/api/v1/auth",
+      "value": "http://localhost:5000/api/v1",
       "type": "string"
     },
     {
       "key": "accessToken",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "studentId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "classId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "examId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "feeId",
+      "value": "1",
+      "type": "string"
     }
   ],
   "item": [
     {
-      "name": "1. Signup (Owner & Academy)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"name\": \"Prof. Muhammad Tariq\",\n  \"email\": \"tariq@scienceacademy.pk\",\n  \"phone\": \"03001234567\",\n  \"password\": \"Pakistan@2026\",\n  \"academyName\": \"Apex Science Academy\",\n  \"city\": \"Lahore\",\n  \"studentsRange\": \"50-100\",\n  \"subjects\": [\"Physics\", \"Chemistry\", \"Mathematics\", \"Biology\"]\n}"
+      "name": "0. System & Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/health" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Authentication",
+      "item": [
+        {
+          "name": "Signup Academy & Owner",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Prof. Tariq\",\n  \"email\": \"tariq@apexacademy.edu.pk\",\n  \"phone\": \"03001234567\",\n  \"password\": \"Password123!\",\n  \"academyName\": \"Apex Science Academy\",\n  \"city\": \"Lahore\",\n  \"subjects\": [\"Physics\", \"Mathematics\", \"Chemistry\"]\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/auth/signup" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/signup",
-          "host": ["{{baseUrl}}"],
-          "path": ["signup"]
-        }
-      }
-    },
-    {
-      "name": "2. Login (Owner / Teacher / Staff)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"email\": \"owner@demo.com\",\n  \"password\": \"Demo@1234\"\n}"
+        {
+          "name": "Login User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"tariq@apexacademy.edu.pk\",\n  \"password\": \"Password123!\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/auth/login" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/login",
-          "host": ["{{baseUrl}}"],
-          "path": ["login"]
-        }
-      }
-    },
-    {
-      "name": "3. Parent Login (Phone & Password)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"phone\": \"0300-1110001\",\n  \"password\": \"Demo@1234\"\n}"
+        {
+          "name": "Parent Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"03001234567\",\n  \"password\": \"Parent@1234\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/auth/parent-login" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/parent-login",
-          "host": ["{{baseUrl}}"],
-          "path": ["parent-login"]
-        }
-      }
-    },
-    {
-      "name": "4. Refresh Token",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"refreshToken\": \"<optional_if_cookie_is_sent>\"\n}"
+        {
+          "name": "Refresh Access Token",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/auth/refresh" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/refresh",
-          "host": ["{{baseUrl}}"],
-          "path": ["refresh"]
-        }
-      }
-    },
-    {
-      "name": "5. Get Profile (/me)",
-      "request": {
-        "method": "GET",
-        "header": [
-          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
-        ],
-        "url": {
-          "raw": "{{baseUrl}}/me",
-          "host": ["{{baseUrl}}"],
-          "path": ["me"]
-        }
-      }
-    },
-    {
-      "name": "6. Update Profile (/me)",
-      "request": {
-        "method": "PATCH",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"name\": \"Arqam Ishaq Updated\",\n  \"phone\": \"0300-5551234\",\n  \"avatarUrl\": \"https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop\"\n}"
+        {
+          "name": "Get Profile (/me)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/auth/me" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/me",
-          "host": ["{{baseUrl}}"],
-          "path": ["me"]
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/auth/logout" }
+          }
         }
-      }
+      ]
     },
     {
-      "name": "7. Change Password",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"currentPassword\": \"Demo@1234\",\n  \"newPassword\": \"NewSecretPass123\"\n}"
+      "name": "2. Students",
+      "item": [
+        {
+          "name": "List Students",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/students?page=1&limit=10" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/change-password",
-          "host": ["{{baseUrl}}"],
-          "path": ["change-password"]
-        }
-      }
-    },
-    {
-      "name": "8. Forgot Password",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"email\": \"owner@demo.com\"\n}"
+        {
+          "name": "Create Student",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Bilal Ahmed\",\n  \"fatherName\": \"Ahmed Raza\",\n  \"classId\": 1,\n  \"parentPhone\": \"03001234567\",\n  \"gender\": \"male\",\n  \"monthlyFee\": 4500\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/students" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/forgot-password",
-          "host": ["{{baseUrl}}"],
-          "path": ["forgot-password"]
-        }
-      }
-    },
-    {
-      "name": "9. Reset Password",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"token\": \"<hex_token_from_email_or_console>\",\n  \"email\": \"owner@demo.com\",\n  \"newPassword\": \"NewlyResetPassword123\"\n}"
+        {
+          "name": "Get Student by ID",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/students/{{studentId}}" }
+          }
         },
-        "url": {
-          "raw": "{{baseUrl}}/reset-password",
-          "host": ["{{baseUrl}}"],
-          "path": ["reset-password"]
+        {
+          "name": "Export Students CSV",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/students/export" }
+          }
         }
-      }
+      ]
     },
     {
-      "name": "10. Logout (Current Session)",
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{baseUrl}}/logout",
-          "host": ["{{baseUrl}}"],
-          "path": ["logout"]
+      "name": "3. Classes",
+      "item": [
+        {
+          "name": "List Classes",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/classes" }
+          }
+        },
+        {
+          "name": "Create Class",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Class 10-Science\",\n  \"monthlyFee\": 4500,\n  \"capacity\": 35\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/classes" }
+          }
         }
-      }
+      ]
     },
     {
-      "name": "11. Logout All Sessions",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
-        ],
-        "url": {
-          "raw": "{{baseUrl}}/logout-all",
-          "host": ["{{baseUrl}}"],
-          "path": ["logout-all"]
+      "name": "4. Attendance",
+      "item": [
+        {
+          "name": "Mark Attendance",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"classId\": 1,\n  \"date\": \"2026-11-11\",\n  \"records\": [\n    { \"studentId\": 1, \"status\": \"present\" }\n  ]\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/attendance/mark" }
+          }
+        },
+        {
+          "name": "Get Class Attendance Roster",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/attendance/class/{{classId}}?date=2026-11-11" }
+          }
+        },
+        {
+          "name": "Monthly Class Report",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/attendance/report/monthly?classId=1&month=11&year=2026" }
+          }
         }
-      }
+      ]
+    },
+    {
+      "name": "5. Fees",
+      "item": [
+        {
+          "name": "Generate Monthly Fees",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"month\": 11,\n  \"year\": 2026\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/fees/generate" }
+          }
+        },
+        {
+          "name": "Collect Fee Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"feeId\": 1,\n  \"amount\": 4500,\n  \"method\": \"cash\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/fees/payments" }
+          }
+        },
+        {
+          "name": "Fee Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/fees/summary?month=11&year=2026" }
+          }
+        },
+        {
+          "name": "Defaulters List",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/fees/defaulters" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Examinations",
+      "item": [
+        {
+          "name": "List Exams",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/exams" }
+          }
+        },
+        {
+          "name": "Get Exam Results",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/exams/{{examId}}/results" }
+          }
+        },
+        {
+          "name": "Student Report Card",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/exams/{{examId}}/report-card/{{studentId}}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Dashboard & Reports",
+      "item": [
+        {
+          "name": "Overview",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/dashboard/overview" }
+          }
+        },
+        {
+          "name": "Fees Trend",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/dashboard/fees-trend?months=6" }
+          }
+        },
+        {
+          "name": "Report - Fee Collection",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/reports/fee-collection?groupBy=month" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Parent Portal",
+      "item": [
+        {
+          "name": "Get Children",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/parent/children" }
+          }
+        },
+        {
+          "name": "Child Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/parent/children/{{studentId}}/summary" }
+          }
+        }
+      ]
     }
   ]
 }

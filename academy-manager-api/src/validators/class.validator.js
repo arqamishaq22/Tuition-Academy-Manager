@@ -60,9 +60,25 @@ export const createSubjectSchema = z.object({
     .max(100),
 });
 
+export const updateClassRouteSchema = z.object({
+  params: z.object({
+    id: z.coerce.number().int().positive("Class ID must be a positive integer"),
+  }),
+  body: updateClassSchema,
+});
+
+export const assignSubjectRouteSchema = z.object({
+  params: z.object({
+    id: z.coerce.number().int().positive("Class ID must be a positive integer"),
+  }),
+  body: assignSubjectSchema,
+});
+
 export default {
   createClassSchema,
   updateClassSchema,
+  updateClassRouteSchema,
   assignSubjectSchema,
+  assignSubjectRouteSchema,
   createSubjectSchema,
 };

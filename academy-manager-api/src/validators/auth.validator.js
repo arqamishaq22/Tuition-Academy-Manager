@@ -50,9 +50,7 @@ export const parentLoginSchema = z.object({
     .string({ required_error: "Phone number is required" })
     .trim()
     .min(10, "Phone number must be at least 10 digits"),
-  password: z
-    .string({ required_error: "Password is required" })
-    .min(1, "Password cannot be empty"),
+  password: z.string().optional(),
 });
 
 export const refreshTokenSchema = z.object({

@@ -43,8 +43,16 @@ export const updateTeacherSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+export const updateTeacherRouteSchema = z.object({
+  params: z.object({
+    id: z.coerce.number().int().positive("Teacher ID must be a positive integer"),
+  }),
+  body: updateTeacherSchema,
+});
+
 export default {
   createTeacherSchema,
   updateTeacherSchema,
+  updateTeacherRouteSchema,
 };
 

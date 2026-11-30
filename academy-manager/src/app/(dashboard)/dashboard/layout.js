@@ -5,6 +5,6 @@ export const metadata = {
 };
 
 export default function DashboardSubLayout({ children }) {
-  return children;
+  return <div className="w-full">{children}</div>;
 }
 

@@ -5,6 +5,6 @@ export const metadata = {
 };
 
 export default function FeesSubLayout({ children }) {
-  return children;
+  return <div className="w-full">{children}</div>;
 }
 

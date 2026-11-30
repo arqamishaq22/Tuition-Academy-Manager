@@ -12,6 +12,7 @@ import {
   formatActivityText,
 } from "../utils/dashboard.js";
 import { calculateFeeStatus, calculateBalance, getMonthName } from "../utils/fee.js";
+import { getTeacherScope } from "../utils/teacherScope.js";
 
 /**
  * 1. GET /dashboard/overview
@@ -19,13 +20,24 @@ import { calculateFeeStatus, calculateBalance, getMonthName } from "../utils/fee
  * - Active students & change vs last month
  * - Today's attendance percentage and unmarked class count
  * - Current month fee collection, pending, overdue, and change vs last month
- * Cached in memory for 60 seconds per academy.
+ * Cached in memory for 60 seconds per academy (or per teacher).
  *
  * @param {number} academyId
+ * @param {object|null} user
+ * @param {object|null} teacherScope
  * @returns {Promise<object>}
  */
-export async function getOverview(academyId) {
-  const cacheKey = `dashboard_overview_${academyId}`;
+export async function getOverview(academyId, user = null, teacherScope = null) {
+  const isTeacher = user?.role === "teacher" || Boolean(teacherScope);
+  let resolvedScope = teacherScope;
+  if (isTeacher && !resolvedScope && user) {
+    resolvedScope = await getTeacherScope(user.id, academyId);
+  }
+
+  const cacheKey = isTeacher
+    ? `dashboard_overview_${academyId}_teacher_${user?.id || resolvedScope?.teacherId || "scope"}`
+    : `dashboard_overview_${academyId}`;
+
   const cached = getCache(cacheKey);
   if (cached) {
     return { ...cached, isCached: true };
@@ -36,8 +48,158 @@ export async function getOverview(academyId) {
   const todayStr = getTodayDateKarachi();
 
   // -------------------------------------------------------------
-  // Query 1: Active students and comparison with end of last month
+  // If Teacher: Return scoped data (students, attendance, upcoming exams, teacherInfo; fees: null)
   // -------------------------------------------------------------
+  if (isTeacher) {
+    const classIds = resolvedScope?.classIds || [];
+    let studentCondition = "";
+    if (classIds.length > 0) {
+      studentCondition = ` AND class_id IN (${classIds.join(",")})`;
+    } else {
+      studentCondition = ` AND 1 = 0`;
+    }
+
+    const daysInPrevMonth = new Date(prevYear, prevMonth, 0).getDate();
+    const prevMonthEnd = `${prevYear}-${String(prevMonth).padStart(2, "0")}-${String(daysInPrevMonth).padStart(2, "0")}`;
+
+    const studentCounts = await query(
+      `SELECT 
+         COUNT(*) AS total_active,
+         COUNT(CASE WHEN admission_date <= :prevMonthEnd THEN 1 END) AS last_month_active
+       FROM students
+       WHERE academy_id = :academyId AND status = 'active' AND deleted_at IS NULL ${studentCondition}`,
+      { academyId, prevMonthEnd }
+    );
+
+    const currentStudents = Number(studentCounts[0]?.total_active || 0);
+    const previousStudents = Number(studentCounts[0]?.last_month_active || 0);
+    const studentDiff = currentStudents - previousStudents;
+    const studentDirection = studentDiff > 0 ? "up" : studentDiff < 0 ? "down" : "neutral";
+    const studentChangePercent = previousStudents > 0
+      ? Math.round((Math.abs(studentDiff) / previousStudents) * 1000) / 10
+      : 0;
+
+    // Today's attendance
+    const [ty, tm, td] = todayStr.split("-").map(Number);
+    const dateObj = new Date(Date.UTC(ty, tm - 1, td));
+    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const currentDayName = dayNames[dateObj.getUTCDay()];
+
+    let scheduledClasses = [];
+    let markedClasses = [];
+    let todayAttRows = [];
+
+    if (classIds.length > 0) {
+      scheduledClasses = await query(
+        `SELECT id FROM classes 
+         WHERE academy_id = :academyId AND is_active = TRUE AND deleted_at IS NULL
+           AND id IN (${classIds.join(",")})
+           AND FIND_IN_SET(:currentDayName, REPLACE(days_of_week, ' ', '')) > 0`,
+        { academyId, currentDayName }
+      );
+
+      markedClasses = await query(
+        `SELECT DISTINCT class_id FROM attendance 
+         WHERE academy_id = :academyId AND date = :todayStr
+           AND class_id IN (${classIds.join(",")})`,
+        { academyId, todayStr }
+      );
+
+      todayAttRows = await query(
+        `SELECT status, COUNT(*) AS count
+         FROM attendance
+         WHERE academy_id = :academyId AND date = :todayStr
+           AND class_id IN (${classIds.join(",")})
+         GROUP BY status`,
+        { academyId, todayStr }
+      );
+    }
+
+    let present = 0, late = 0, absent = 0, leave = 0;
+    for (const r of todayAttRows) {
+      if (r.status === "present") present = Number(r.count);
+      if (r.status === "late") late = Number(r.count);
+      if (r.status === "absent") absent = Number(r.count);
+      if (r.status === "leave") leave = Number(r.count);
+    }
+
+    const todayAttendancePercent = calculateAttendancePercentage(present, late, absent);
+    const classesNotMarkedToday = Math.max(0, scheduledClasses.length - markedClasses.length);
+
+    // Upcoming exams for teacher's classes
+    let upcomingExams = [];
+    if (classIds.length > 0) {
+      upcomingExams = await query(
+        `SELECT e.id, e.name, e.exam_type, e.start_date, c.name AS class_name
+         FROM exams e
+         JOIN classes c ON e.class_id = c.id
+         WHERE e.academy_id = :academyId 
+           AND e.class_id IN (${classIds.join(",")})
+           AND e.status IN ('upcoming', 'marks_pending')
+         ORDER BY e.start_date ASC
+         LIMIT 5`,
+        { academyId }
+      );
+    }
+
+    // Teacher subjects and classes label
+    let teacherSubjects = [];
+    let teacherClasses = [];
+    if (resolvedScope?.teacherId) {
+      const subRows = await query(
+        `SELECT DISTINCT s.name 
+         FROM class_subjects cs
+         JOIN subjects s ON cs.subject_id = s.id
+         WHERE cs.teacher_id = :teacherId AND s.academy_id = :academyId
+         ORDER BY s.name ASC`,
+        { teacherId: resolvedScope.teacherId, academyId }
+      );
+      teacherSubjects = subRows.map((r) => r.name);
+    }
+    if (classIds.length > 0) {
+      const clsRows = await query(
+        `SELECT name FROM classes WHERE id IN (${classIds.join(",")}) AND academy_id = :academyId AND deleted_at IS NULL ORDER BY name ASC`,
+        { academyId }
+      );
+      teacherClasses = clsRows.map((r) => r.name);
+    }
+
+    const subjectsStr = teacherSubjects.length > 0 ? teacherSubjects.join(", ") : "None";
+    const classesStr = teacherClasses.length > 0 ? ` (${teacherClasses.join(", ")})` : "";
+    const teacherInfo = {
+      subjects: teacherSubjects,
+      classes: teacherClasses,
+      label: `Your subjects: ${subjectsStr}${classesStr}`,
+    };
+
+    const overview = {
+      students: {
+        totalActive: currentStudents,
+        previousMonthActive: previousStudents,
+        change: studentDiff,
+        changePercent: studentChangePercent,
+        direction: studentDirection,
+      },
+      attendance: {
+        todayAttendancePercent,
+        classesScheduledToday: scheduledClasses.length,
+        classesMarkedToday: markedClasses.length,
+        classesNotMarkedToday,
+        todayStats: { present, late, absent, leave },
+      },
+      fees: null,
+      upcomingExams,
+      teacherInfo,
+    };
+
+    setCache(cacheKey, overview, 60);
+    return { ...overview, isCached: false };
+  }
+
+  // -------------------------------------------------------------
+  // Default Overview for Owner / Staff
+  // -------------------------------------------------------------
+  // Query 1: Active students and comparison with end of last month
   const daysInPrevMonth = new Date(prevYear, prevMonth, 0).getDate();
   const prevMonthEnd = `${prevYear}-${String(prevMonth).padStart(2, "0")}-${String(daysInPrevMonth).padStart(2, "0")}`;
 
@@ -61,7 +223,6 @@ export async function getOverview(academyId) {
   // -------------------------------------------------------------
   // Query 2: Today's attendance & unmarked classes count
   // -------------------------------------------------------------
-  // Determine current day of week abbreviation (Mon, Tue, Wed, Thu, Fri, Sat, Sun)
   const [ty, tm, td] = todayStr.split("-").map(Number);
   const dateObj = new Date(Date.UTC(ty, tm - 1, td));
   const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -291,10 +452,26 @@ export async function getFeeStatus(academyId, filters) {
  * @param {number} academyId
  * @returns {Promise<Array<{ day: string, date: string, percentage: number, present: number, total: number }>>}
  */
-export async function getAttendanceWeekly(academyId) {
+export async function getAttendanceWeekly(academyId, user = null, teacherScope = null) {
+  const isTeacher = user?.role === "teacher" || Boolean(teacherScope);
+  let resolvedScope = teacherScope;
+  if (isTeacher && !resolvedScope && user) {
+    resolvedScope = await getTeacherScope(user.id, academyId);
+  }
+
   const weekDays = getCurrentWeekDaysKarachi();
   const startDate = weekDays[0].date;
   const endDate = weekDays[weekDays.length - 1].date;
+
+  let classFilter = "";
+  if (isTeacher) {
+    const classIds = resolvedScope?.classIds || [];
+    if (classIds.length > 0) {
+      classFilter = ` AND class_id IN (${classIds.join(",")})`;
+    } else {
+      classFilter = ` AND 1 = 0`;
+    }
+  }
 
   const rows = await query(
     `SELECT 
@@ -305,6 +482,7 @@ export async function getAttendanceWeekly(academyId) {
      WHERE academy_id = :academyId
        AND date >= :startDate
        AND date <= :endDate
+       ${classFilter}
      GROUP BY date, status`,
     { academyId, startDate, endDate }
   );
@@ -454,7 +632,23 @@ export async function getRecentActivity(academyId, limit = 10) {
  * @param {number} academyId
  * @returns {Promise<Array<object>>}
  */
-export async function getTopClasses(academyId) {
+export async function getTopClasses(academyId, user = null, teacherScope = null) {
+  const isTeacher = user?.role === "teacher" || Boolean(teacherScope);
+  let resolvedScope = teacherScope;
+  if (isTeacher && !resolvedScope && user) {
+    resolvedScope = await getTeacherScope(user.id, academyId);
+  }
+
+  let classFilter = "";
+  if (isTeacher) {
+    const classIds = resolvedScope?.classIds || [];
+    if (classIds.length > 0) {
+      classFilter = ` AND c.id IN (${classIds.join(",")})`;
+    } else {
+      classFilter = ` AND 1 = 0`;
+    }
+  }
+
   const { year: curYear, month: curMonth } = getCurrentYearMonthKarachi();
 
   const sql = `
@@ -472,6 +666,7 @@ export async function getTopClasses(academyId) {
     LEFT JOIN students s ON s.class_id = c.id AND s.status = 'active' AND s.deleted_at IS NULL
     LEFT JOIN attendance a ON a.class_id = c.id AND MONTH(a.date) = :curMonth AND YEAR(a.date) = :curYear
     WHERE c.academy_id = :academyId AND c.is_active = TRUE AND c.deleted_at IS NULL
+      ${classFilter}
     GROUP BY c.id, c.name, c.section, t.name
   `;
 
@@ -498,6 +693,168 @@ export async function getTopClasses(academyId) {
   return classes;
 }
 
+/**
+ * Helper to parse a user agent string into a readable device format.
+ */
+function parseDevice(ua) {
+  if (!ua) return "Unknown Device";
+  let browser = "Browser";
+  if (ua.includes("Firefox/")) browser = "Firefox";
+  else if (ua.includes("Edg/")) browser = "Edge";
+  else if (ua.includes("Chrome/")) browser = "Chrome";
+  else if (ua.includes("Safari/")) browser = "Safari";
+
+  let os = "Desktop";
+  if (ua.includes("iPhone")) os = "iPhone";
+  else if (ua.includes("iPad")) os = "iPad";
+  else if (ua.includes("Android")) os = "Android";
+  else if (ua.includes("Windows NT")) os = "Windows";
+  else if (ua.includes("Macintosh")) os = "macOS";
+  else if (ua.includes("Linux")) os = "Linux";
+
+  return `${browser} on ${os}`;
+}
+
+/**
+ * 8. GET /dashboard/login-activity
+ * Returns login/logout/failed_login audit trail for owner with filters and active session counts.
+ *
+ * @param {number} academyId
+ * @param {object} filters
+ * @returns {Promise<object>}
+ */
+export async function getLoginActivity(academyId, filters = {}) {
+  const limit = Math.min(100, Math.max(1, Number(filters.limit) || 20));
+  const page = Math.max(1, Number(filters.page) || 1);
+  const offset = (page - 1) * limit;
+
+  // 1. Calculate active refresh tokens & signed in users
+  const activeTokenRows = await query(
+    `SELECT 
+       COUNT(rt.id) AS active_tokens,
+       COUNT(DISTINCT rt.user_id) AS active_users
+     FROM refresh_tokens rt
+     JOIN users u ON rt.user_id = u.id
+     WHERE u.academy_id = :academyId
+       AND rt.revoked_at IS NULL
+       AND rt.expires_at > NOW()`,
+    { academyId }
+  );
+
+  const currentlySignedIn = Number(activeTokenRows[0]?.active_tokens || 0);
+  const activeUsers = Number(activeTokenRows[0]?.active_users || 0);
+
+  // 2. Build where conditions for activity logs
+  const whereClauses = [
+    "al.academy_id = :academyId",
+    "al.action IN ('USER_LOGIN', 'USER_LOGOUT', 'USER_LOGOUT_ALL', 'USER_LOGIN_FAILED')",
+  ];
+  const params = { academyId, limit, offset };
+
+  if (filters.role && filters.role.trim() && filters.role.toLowerCase() !== "all") {
+    const roleVal = filters.role.trim().toLowerCase();
+    whereClauses.push(
+      "(LOWER(COALESCE(u.role, '')) = :roleFilter OR LOWER(JSON_UNQUOTE(JSON_EXTRACT(al.meta, '$.role'))) = :roleFilter)"
+    );
+    params.roleFilter = roleVal;
+  }
+
+  if (filters.date && filters.date.trim()) {
+    whereClauses.push("DATE(al.created_at) = :dateFilter");
+    params.dateFilter = filters.date.trim();
+  }
+
+  if (filters.search && filters.search.trim()) {
+    const searchPattern = `%${filters.search.trim()}%`;
+    whereClauses.push(
+      "(u.name LIKE :searchPattern OR u.email LIKE :searchPattern OR JSON_UNQUOTE(JSON_EXTRACT(al.meta, '$.email')) LIKE :searchPattern OR JSON_UNQUOTE(JSON_EXTRACT(al.meta, '$.phone')) LIKE :searchPattern)"
+    );
+    params.searchPattern = searchPattern;
+  }
+
+  const whereSql = whereClauses.join(" AND ");
+
+  // Count total matching
+  const countSql = `
+    SELECT COUNT(*) AS total
+    FROM activity_logs al
+    LEFT JOIN users u ON al.user_id = u.id
+    WHERE ${whereSql}
+  `;
+  const countRows = await query(countSql, params);
+  const total = Number(countRows[0]?.total || 0);
+
+  // Fetch paginated rows
+  const dataSql = `
+    SELECT 
+      al.id,
+      al.action,
+      al.user_id,
+      al.meta,
+      al.created_at,
+      u.name AS user_name,
+      u.email AS user_email,
+      u.role AS user_role,
+      u.avatar_url AS user_avatar
+    FROM activity_logs al
+    LEFT JOIN users u ON al.user_id = u.id
+    WHERE ${whereSql}
+    ORDER BY al.id DESC
+    LIMIT :limit OFFSET :offset
+  `;
+  const rows = await query(dataSql, params);
+
+  const items = rows.map((r) => {
+    let meta = {};
+    if (r.meta) {
+      try {
+        meta = typeof r.meta === "string" ? JSON.parse(r.meta) : r.meta;
+      } catch {
+        meta = {};
+      }
+    }
+
+    let event = "login";
+    if (r.action === "USER_LOGIN_FAILED") {
+      event = "failed_login";
+    } else if (r.action === "USER_LOGOUT" || r.action === "USER_LOGOUT_ALL") {
+      event = "logout";
+    }
+
+    const userName = r.user_name || meta.name || meta.email || meta.phone || "User";
+    const role = r.user_role || meta.role || "unknown";
+    const ip = meta.ip || null;
+    const userAgent = meta.userAgent || null;
+    const device = parseDevice(userAgent);
+
+    return {
+      id: r.id,
+      userName,
+      userAvatar: r.user_avatar || null,
+      userEmail: r.user_email || meta.email || null,
+      role,
+      event,
+      time: r.created_at,
+      ip,
+      device,
+      userAgent,
+      reason: meta.reason || null,
+    };
+  });
+
+  return {
+    items,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit) || 1,
+    },
+    currentlySignedIn,
+    activeUsers,
+  };
+}
+
 export default {
   getOverview,
   getFeesTrend,
@@ -506,5 +863,6 @@ export default {
   getFeesDue,
   getRecentActivity,
   getTopClasses,
+  getLoginActivity,
 };
 

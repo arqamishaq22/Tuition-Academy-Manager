@@ -15,6 +15,7 @@ const optionalPhoneSchema = z
   .string()
   .trim()
   .optional()
+  .nullable()
   .refine(
     (val) => !val || isValidPakistaniPhone(val),
     { message: "Must be a valid 11-digit Pakistani mobile number (e.g. 03001234567)" }
@@ -96,9 +97,25 @@ export const promoteClassSchema = z.object({
     .positive(),
 });
 
+export const updateStudentRouteSchema = z.object({
+  params: z.object({
+    id: z.coerce.number().int().positive("Student ID must be a positive integer"),
+  }),
+  body: updateStudentSchema,
+});
+
+export const promoteStudentRouteSchema = z.object({
+  params: z.object({
+    id: z.coerce.number().int().positive("Student ID must be a positive integer"),
+  }),
+  body: promoteStudentSchema,
+});
+
 export default {
   createStudentSchema,
   updateStudentSchema,
+  updateStudentRouteSchema,
   promoteStudentSchema,
+  promoteStudentRouteSchema,
   promoteClassSchema,
 };

@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { roleGuard } from "../middleware/roleGuard.js";
+import { attachTeacherScope } from "../middleware/attachTeacherScope.js";
 import { validate } from "../middleware/validate.js";
+import { bulkAndExportRateLimiter } from "../middleware/rateLimiters.js";
 import {
   markAttendanceSchema,
   patchAttendanceRouteSchema,
@@ -18,11 +20,19 @@ const router = Router();
 
 // Authentication required for all attendance endpoints
 router.use(authenticate);
+router.use(attachTeacherScope());
+router.use((req, res, next) => {
+  if (req.user) {
+    req.user.teacherScope = req.teacherScope;
+  }
+  next();
+});
 
 // 1. GET /report/monthly/export - CSV download of monthly class attendance
 router.get(
   "/report/monthly/export",
   roleGuard("owner", "staff", "teacher"),
+  bulkAndExportRateLimiter,
   validate(monthlyReportRouteSchema),
   attendanceController.exportMonthlyReportCsv
 );

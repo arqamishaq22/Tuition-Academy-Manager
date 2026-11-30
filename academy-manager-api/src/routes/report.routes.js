@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { roleGuard } from "../middleware/roleGuard.js";
 import { validate } from "../middleware/validate.js";
+import { bulkAndExportRateLimiter } from "../middleware/rateLimiters.js";
 import reportController from "../controllers/report.controller.js";
 import {
   feeCollectionRouteSchema,
@@ -15,7 +16,7 @@ import {
 const router = Router();
 
 // Protect all reports: owner and staff only
-router.use(authenticate, roleGuard("owner", "staff"));
+router.use(authenticate, roleGuard("owner", "staff"), bulkAndExportRateLimiter);
 
 // 1. GET /api/v1/reports/fee-collection?from=&to=&classId=&groupBy=day|month
 router.get(

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { roleGuard } from "../middleware/roleGuard.js";
 import { validate } from "../middleware/validate.js";
-import { uploadLogo } from "../middleware/upload.js";
+import { uploadLogo, validateRealFileType } from "../middleware/upload.js";
 import settingController from "../controllers/setting.controller.js";
 import {
   profileUpdateRouteSchema,
@@ -35,6 +35,7 @@ router.post(
   "/logo",
   roleGuard("owner"),
   uploadLogo.single("logo"),
+  validateRealFileType,
   settingController.uploadLogo
 );
 

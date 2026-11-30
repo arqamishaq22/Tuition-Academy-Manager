@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { usePathname } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
+import { useState, useEffect, useCallback } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { MobileNav } from "@/components/layout/MobileNav";
@@ -10,6 +12,31 @@ import { cn } from "@/lib/utils";
 
 export default function DashboardLayout({ children }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, loading } = useAuth();
+  const toast = useToast();
+  const showError = useCallback(
+    (title, msg) => {
+      if (typeof toast?.showError === "function") return toast.showError(title, msg);
+      if (typeof toast?.error === "function") return toast.error(msg || title, title);
+    },
+    [toast]
+  );
+
+  const isOwnerOnlyPage = pathname.startsWith("/dashboard/login-activity");
+  const isTeacherForbidden =
+    user?.role === "teacher" &&
+    [
+      "/fees",
+      "/settings",
+      "/reports",
+      "/team",
+      "/reminders",
+      "/dashboard/login-activity",
+    ].some((prefix) => pathname.startsWith(prefix));
+
+  const isAccessForbidden =
+    isTeacherForbidden || (isOwnerOnlyPage && user?.role !== "owner");
 
   // Desktop sidebar collapse state (persisted in localStorage)
   const [isCollapsed, setIsCollapsed] = useState(() => {
@@ -28,6 +55,43 @@ export default function DashboardLayout({ children }) {
   // Mobile drawer open state
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
+  // Authentication & Role Check
+  useEffect(() => {
+    if (!loading) {
+      if (!user) {
+        router.replace("/login");
+      } else if (user.role === "parent") {
+        router.replace("/parent");
+      } else if (isAccessForbidden) {
+        showError("Access Denied", "You do not have access");
+        router.replace("/dashboard");
+      }
+    }
+  }, [user, loading, router, isAccessForbidden, showError]);
+
+  // Loading Skeleton while checking authentication session
+  if (loading || !user || user.role === "parent" || isAccessForbidden) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#0B1020] flex items-center justify-center p-6">
+        <div className="w-full max-w-4xl space-y-6 animate-pulse">
+          <div className="flex items-center space-x-4">
+            <Skeleton className="h-12 w-12 rounded-xl" />
+            <div className="space-y-2">
+              <Skeleton className="h-5 w-48 rounded-lg" />
+              <Skeleton className="h-3 w-32 rounded-lg" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <Skeleton className="h-32 rounded-2xl" />
+            <Skeleton className="h-32 rounded-2xl" />
+            <Skeleton className="h-32 rounded-2xl" />
+          </div>
+          <Skeleton className="h-80 rounded-2xl" />
+        </div>
+      </div>
+    );
+  }
+
   // Toggle collapse and save state
   const handleToggleCollapse = () => {
     setIsCollapsed((prev) => {
@@ -42,9 +106,9 @@ export default function DashboardLayout({ children }) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B1020] dark:text-slate-100 flex overflow-x-hidden font-body">
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B1020] dark:text-slate-100 flex overflow-x-clip font-body">
       {/* 1. Desktop Fixed Sidebar (visible on lg and up) */}
-      <div className="hidden lg:block fixed inset-y-0 left-0 z-30">
+      <div className="hidden lg:block fixed inset-y-0 left-0 z-40">
         <Sidebar
           isCollapsed={isCollapsed}
           onToggleCollapse={handleToggleCollapse}
@@ -71,18 +135,7 @@ export default function DashboardLayout({ children }) {
         {/* Content Area with Max Width 1400px and bottom padding for mobile tab bar */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8">
           <div className="max-w-[1400px] mx-auto w-full">
-            {/* Animated Page Transitions (250ms fade and slide-up) */}
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={pathname}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.25, ease: [0.25, 0.1, 0.25, 1.0] }}
-              >
-                {children}
-              </motion.div>
-            </AnimatePresence>
+            {children}
           </div>
         </main>
       </div>

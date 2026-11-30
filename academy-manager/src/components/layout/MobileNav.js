@@ -9,10 +9,12 @@ import {
   Users,
   CalendarCheck,
   Wallet,
+  Award,
   MoreHorizontal,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/context/AuthContext";
 import { Sidebar } from "./Sidebar";
 
 // 5 Most important mobile navigation items
@@ -30,6 +32,14 @@ export function MobileNav({
   onOpenDrawer,
 }) {
   const pathname = usePathname();
+  const { user } = useAuth();
+
+  const navItemsToDisplay = bottomNavItems.map((item) => {
+    if (user?.role === "teacher" && item.href === "/fees") {
+      return { label: "Results", href: "/results", icon: Award };
+    }
+    return item;
+  });
 
   // Close drawer on route change
   useEffect(() => {
@@ -72,13 +82,13 @@ export function MobileNav({
               animate={{ x: 0 }}
               exit={{ x: "-100%" }}
               transition={{ type: "spring", stiffness: 300, damping: 30 }}
-              className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col bg-white shadow-2xl dark:bg-[#131A2E]"
+              className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col bg-[#0F1E36] shadow-2xl dark:bg-[#070D19]"
             >
               {/* Close Button Inside Drawer Header */}
               <div className="absolute top-4 right-3 z-20">
                 <button
                   onClick={onCloseDrawer}
-                  className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer transition-colors"
+                  className="rounded-xl p-1.5 text-white/80 hover:bg-white/10 hover:text-white cursor-pointer transition-colors"
                   aria-label="Close drawer"
                 >
                   <X className="h-5 w-5" />
@@ -100,7 +110,7 @@ export function MobileNav({
       {/* 2. Bottom Tab Bar for Small Screens (Visible below md) */}
       <div className="fixed bottom-0 left-0 right-0 z-40 block md:hidden border-t border-slate-200 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-[#131A2E]/90 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <nav className="flex items-center justify-around px-2 pt-1.5">
-          {bottomNavItems.map((item) => {
+          {navItemsToDisplay.map((item) => {
             const Icon = item.icon;
             const isActive = !item.isDrawerTrigger && pathname === item.href;
 

@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { roleGuard } from "../middleware/roleGuard.js";
+import { attachTeacherScope } from "../middleware/attachTeacherScope.js";
 import { validate } from "../middleware/validate.js";
+import { bulkAndExportRateLimiter } from "../middleware/rateLimiters.js";
 import {
   createExamRouteSchema,
   updateExamRouteSchema,
@@ -22,11 +24,18 @@ const router = Router();
 
 // Authentication required for all examination endpoints
 router.use(authenticate);
+router.use(attachTeacherScope());
+router.use((req, res, next) => {
+  if (req.user) {
+    req.user.teacherScope = req.teacherScope;
+  }
+  next();
+});
 
 // 1. GET /student/:studentId/results - All published exam results for a student
 router.get(
   "/student/:studentId/results",
-  roleGuard("owner", "staff", "teacher", "parent"),
+  roleGuard("owner", "staff", "teacher"),
   validate(studentResultsRouteSchema),
   examController.getStudentResults
 );
@@ -66,6 +75,7 @@ router.post(
 router.get(
   "/:id/results/export",
   roleGuard("owner", "staff", "teacher"),
+  bulkAndExportRateLimiter,
   validate(getResultsRouteSchema),
   examController.exportResultsCsv
 );
@@ -73,7 +83,7 @@ router.get(
 // 6. GET /:id/results - Full class result sheet with dense ranks
 router.get(
   "/:id/results",
-  roleGuard("owner", "staff", "teacher", "parent"),
+  roleGuard("owner", "staff", "teacher"),
   validate(getResultsRouteSchema),
   examController.getExamResults
 );
@@ -81,7 +91,7 @@ router.get(
 // 7. GET /:id/report-card/:studentId - Comprehensive student report card
 router.get(
   "/:id/report-card/:studentId",
-  roleGuard("owner", "staff", "teacher", "parent"),
+  roleGuard("owner", "staff"),
   validate(getReportCardRouteSchema),
   examController.getReportCard
 );
@@ -97,7 +107,7 @@ router.put(
 // 9. GET /:id - Exam header, subject allocations, and performance summary
 router.get(
   "/:id",
-  roleGuard("owner", "staff", "teacher", "parent"),
+  roleGuard("owner", "staff", "teacher"),
   validate(getExamDetailsRouteSchema),
   examController.getExamDetails
 );
@@ -121,7 +131,7 @@ router.delete(
 // 12. GET / - List exams with filters and progress
 router.get(
   "/",
-  roleGuard("owner", "staff", "teacher", "parent"),
+  roleGuard("owner", "staff", "teacher"),
   validate(listExamsQuerySchema),
   examController.getExams
 );

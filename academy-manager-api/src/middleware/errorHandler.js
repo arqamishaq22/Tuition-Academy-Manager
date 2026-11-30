@@ -9,7 +9,7 @@ import logger from "../utils/logger.js";
  * Normalizes all error types (ApiError, Zod validation errors, MySQL database errors, JWT errors, syntax errors)
  * into a single unified JSON contract: { success: false, message: "...", errors: [...] }
  */
-export function errorHandler(err, req, res, next) {
+export function errorHandler(err, req, res, _next) {
   let statusCode = 500;
   let message = "Internal Server Error";
   let errors = [];
@@ -46,7 +46,12 @@ export function errorHandler(err, req, res, next) {
       const match = err.sqlMessage?.match(/for key '(.+?)'/);
       const keyName = match ? match[1] : "field";
       message = `Duplicate record found. The ${keyName} already exists in the system.`;
-      errors = [{ field: keyName, message: err.sqlMessage || "Duplicate entry" }];
+      errors = [
+        {
+          field: keyName,
+          message: env.NODE_ENV === "production" ? "Duplicate entry" : err.sqlMessage || "Duplicate entry",
+        },
+      ];
     }
     // Foreign key constraint failure (e.g. invalid class_id or student referenced elsewhere)
     else if (
@@ -60,19 +65,26 @@ export function errorHandler(err, req, res, next) {
         err.errno === 1451
           ? "Cannot delete or modify record because it is referenced by other active records."
           : "Referenced related record does not exist in the database.";
-      errors = [{ message: err.sqlMessage || "Foreign key constraint failure" }];
+      errors = [
+        {
+          message:
+            env.NODE_ENV === "production"
+              ? "Foreign key constraint failure"
+              : err.sqlMessage || "Foreign key constraint failure",
+        },
+      ];
     }
     // Data too long for column
     else if (err.errno === 1406 || err.code === "ER_DATA_TOO_LONG") {
       statusCode = 400;
       message = "Input data exceeds allowed column character length.";
-      errors = [{ message: err.sqlMessage || "Data too long" }];
+      errors = [{ message: "Data exceeds allowed column length." }];
     }
     // Database connection failure
     else if (err.code === "ECONNREFUSED" || err.code === "PROTOCOL_CONNECTION_LOST") {
       statusCode = 503;
       message = "Database service is temporarily unavailable. Please verify MySQL is running.";
-      errors = [{ message: err.message }];
+      errors = [{ message: env.NODE_ENV === "production" ? "Service temporarily unavailable" : err.message }];
     } else {
       // General SQL error
       statusCode = 500;

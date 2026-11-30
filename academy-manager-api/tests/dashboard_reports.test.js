@@ -62,12 +62,12 @@ async function runTests() {
     console.log(`    Unauthenticated /dashboard/overview: status ${unauthRes.status} (expected 401)`);
     if (unauthRes.status !== 401) throw new Error("Expected 401 for unauthenticated request");
 
-    // 1.2 Teacher dashboard access (Teacher forbidden)
+    // 1.2 Teacher dashboard access (Teacher allowed)
     const teacherDashRes = await fetch(`${baseUrl}/dashboard/overview`, {
       headers: { Authorization: `Bearer ${teacherToken}` },
     });
-    console.log(`    Teacher /dashboard/overview: status ${teacherDashRes.status} (expected 403)`);
-    if (teacherDashRes.status !== 403) throw new Error("Expected 403 for teacher accessing dashboard");
+    console.log(`    Teacher /dashboard/overview: status ${teacherDashRes.status} (expected 200)`);
+    if (teacherDashRes.status !== 200) throw new Error("Expected 200 for teacher accessing dashboard");
 
     // 1.3 Parent reports access (Parent forbidden)
     const parentReportRes = await fetch(`${baseUrl}/reports/fee-collection`, {

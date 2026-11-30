@@ -75,19 +75,32 @@ ON DUPLICATE KEY UPDATE name=VALUES(name);
 -- ----------------------------------------------------------------------------
 -- 4. CLASSES (Class 6 to Class 10)
 -- ----------------------------------------------------------------------------
+UPDATE classes SET teacher_id = NULL WHERE academy_id = 1;
+
 INSERT INTO classes (
   id, academy_id, name, section, timing_start, timing_end, days_of_week, monthly_fee, teacher_id, capacity, is_active
 ) VALUES
   (1, 1, 'Class 6', 'Section A', '15:00:00', '17:00:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 2500, 1, 30, TRUE),
-  (2, 1, 'Class 7', 'Section A', '15:00:00', '17:00:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 2800, 1, 30, TRUE),
+  (2, 1, 'Class 7', 'Section A', '15:00:00', '17:00:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 2800, 2, 30, TRUE),
   (3, 1, 'Class 8', 'Section A', '16:00:00', '18:30:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 3000, 2, 35, TRUE),
-  (4, 1, 'Class 9', 'Science Batch A', '16:30:00', '19:30:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 3500, 2, 40, TRUE),
+  (4, 1, 'Class 9', 'Science Batch A', '16:30:00', '19:30:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 3500, 3, 40, TRUE),
   (5, 1, 'Class 10', 'Science Batch B', '17:00:00', '20:00:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 4000, 3, 40, TRUE)
-ON DUPLICATE KEY UPDATE name=VALUES(name);
+ON DUPLICATE KEY UPDATE 
+  name=VALUES(name), 
+  section=VALUES(section), 
+  teacher_id=VALUES(teacher_id),
+  monthly_fee=VALUES(monthly_fee),
+  is_active=VALUES(is_active);
+
+-- Soft delete any residual test classes from previous test runs for clean teacher scoping
+UPDATE classes SET deleted_at = NOW() WHERE academy_id = 1 AND id > 5;
 
 -- ----------------------------------------------------------------------------
 -- 5. SUBJECTS & CLASS_SUBJECTS
 -- ----------------------------------------------------------------------------
+-- T1 (Hamza Tariq, id 1): 1 subject in 1 class (Class 6 - Mathematics)
+-- T2 (Usman Ghani, id 2): 2 subjects in 2 classes (Class 7 - General Science, Class 8 - Physics)
+-- T3 (Ayesha Khan, id 3): 3 subjects across 2 classes (Class 9 - English & Chemistry, Class 10 - Urdu)
 INSERT INTO subjects (id, academy_id, name) VALUES
   (1, 1, 'Mathematics'),
   (2, 1, 'English'),
@@ -97,16 +110,24 @@ INSERT INTO subjects (id, academy_id, name) VALUES
   (6, 1, 'Chemistry')
 ON DUPLICATE KEY UPDATE name=VALUES(name);
 
--- Allocate subjects to classes
+-- Clean up any residual subjects from dynamic tests
+DELETE FROM subjects WHERE academy_id = 1 AND id > 6;
+
+-- Reset class_subjects for Academy 1 to prevent residual assignments
+DELETE FROM class_subjects WHERE class_id IN (1, 2, 3, 4, 5);
+
+-- Allocate subjects to classes with precise teacher scopes
 INSERT INTO class_subjects (class_id, subject_id, teacher_id) VALUES
-  -- Class 6 & 7
-  (1, 1, 1), (1, 2, 3), (1, 3, 3), (1, 4, 2),
-  (2, 1, 1), (2, 2, 3), (2, 3, 3), (2, 4, 2),
-  -- Class 8
-  (3, 1, 1), (3, 2, 3), (3, 3, 3), (3, 4, 2),
-  -- Class 9 & 10 (Board science subjects)
-  (4, 1, 1), (4, 2, 3), (4, 5, 2), (4, 6, 3),
-  (5, 1, 1), (5, 2, 3), (5, 5, 2), (5, 6, 3)
+  -- Class 6 (T1 teaches Mathematics only: 1 subject in 1 class)
+  (1, 1, 1), (1, 2, NULL), (1, 3, NULL), (1, 4, NULL),
+  -- Class 7 (T2 teaches General Science)
+  (2, 1, NULL), (2, 2, NULL), (2, 3, NULL), (2, 4, 2),
+  -- Class 8 (T2 teaches Physics)
+  (3, 1, NULL), (3, 2, NULL), (3, 3, NULL), (3, 5, 2),
+  -- Class 9 (T3 teaches English & Chemistry)
+  (4, 1, NULL), (4, 2, 3), (4, 5, NULL), (4, 6, 3),
+  -- Class 10 (T3 teaches Urdu)
+  (5, 1, NULL), (5, 2, NULL), (5, 3, 3), (5, 6, NULL)
 ON DUPLICATE KEY UPDATE teacher_id=VALUES(teacher_id);
 
 -- ----------------------------------------------------------------------------
@@ -118,7 +139,7 @@ INSERT INTO students (
   -- Class 6 (id 1 to 8)
   (1,  1, 1, 'C6-01', 'Muhammad Ali', 'Tariq Mehmood', 'male', '2014-04-12', '0301-1122001', '0300-1110001', 'Iqbal Town, Lahore', 2500, 0, NULL, '2026-08-01', 'active'),
   (2,  1, 1, 'C6-02', 'Fatima Noor', 'Muhammad Asif', 'female', '2014-06-25', '0301-1122002', '0300-1110002', 'Model Town, Lahore', 2500, 0, NULL, '2026-08-01', 'active'),
-  (3,  1, 1, 'C6-03', 'Hamza Tariq', 'Tariq Mehmood', 'male', '2014-01-15', '0301-1122003', '0300-1110001', 'Iqbal Town, Lahore', 2500, 500, NULL, '2026-08-01', 'active'),
+  (3,  1, 1, 'C6-03', 'Hamza Raza', 'Raza Ali', 'male', '2014-01-15', '0301-1122003', '0300-1110006', 'Gulberg II, Lahore', 2500, 500, NULL, '2026-08-01', 'active'),
   (4,  1, 1, 'C6-04', 'Zainab Bibi', 'Abdul Rehman', 'female', '2014-08-19', '0301-1122004', '0300-1110003', 'Faisal Town, Lahore', 2500, 0, NULL, '2026-08-01', 'active'),
   (5,  1, 1, 'C6-05', 'Bilal Ahmed', 'Ahmed Saeed', 'male', '2014-03-30', '0301-1122005', '0300-1110004', 'Wapda Town, Lahore', 2500, 0, NULL, '2026-08-01', 'active'),
   (6,  1, 1, 'C6-06', 'Ayesha Khan', 'Javed Iqbal Khan', 'female', '2014-09-08', '0301-1122006', '0300-1110005', 'DHA Phase 4, Lahore', 2500, 0, NULL, '2026-08-05', 'active'),
@@ -139,9 +160,9 @@ INSERT INTO students (
   (17, 1, 3, 'C8-01', 'Mahnoor Baloch', 'Malik Nadeem', 'female', '2012-01-28', '0301-1122017', '0300-1110007', 'Cantt, Lahore', 3000, 0, NULL, '2026-08-01', 'active'),
   (18, 1, 3, 'C8-02', 'Saad Rafiq', 'Raza Ali', 'male', '2012-05-14', '0301-1122018', '0300-1110006', 'Gulberg II, Lahore', 3000, 0, NULL, '2026-08-01', 'active'),
   (19, 1, 3, 'C8-03', 'Anaya Fatima', 'Farooq Azam', 'female', '2012-09-03', '0301-1122019', '0300-1110009', 'Township, Lahore', 3000, 0, NULL, '2026-08-01', 'active'),
-  (20, 1, 3, 'C8-04', 'Haris Rauf', 'Tariq Mehmood', 'male', '2012-11-19', '0301-1122020', '0300-1110001', 'Iqbal Town, Lahore', 3000, 0, NULL, '2026-08-01', 'active'),
+  (20, 1, 3, 'C8-04', 'Haris Rauf', 'Ahmed Saeed', 'male', '2012-11-19', '0301-1122020', '0300-1110004', 'Wapda Town, Lahore', 3000, 0, NULL, '2026-08-01', 'active'),
   (21, 1, 3, 'C8-05', 'Dua Zahra', 'Javed Iqbal Khan', 'female', '2012-03-08', '0301-1122021', '0300-1110005', 'DHA Phase 4, Lahore', 3000, 0, NULL, '2026-08-01', 'active'),
-  (22, 1, 3, 'C8-06', 'Babar Azam', 'Muhammad Asif', 'male', '2012-10-15', '0301-1122022', '0300-1110002', 'Model Town, Lahore', 3000, 0, NULL, '2026-08-05', 'active'),
+  (22, 1, 3, 'C8-06', 'Babar Azam', 'Javed Iqbal Khan', 'male', '2012-10-15', '0301-1122022', '0300-1110005', 'DHA Phase 4, Lahore', 3000, 0, NULL, '2026-08-05', 'active'),
   (23, 1, 3, 'C8-07', 'Laiba Khan', 'Javed Iqbal Khan', 'female', '2012-07-27', '0301-1122023', '0300-1110005', 'DHA Phase 4, Lahore', 3000, 500, NULL, '2026-08-05', 'active'),
   (24, 1, 3, 'C8-08', 'Shaheen Afridi', 'Abdul Rehman', 'male', '2012-04-06', '0301-1122024', '0300-1110003', 'Faisal Town, Lahore', 3000, 0, NULL, '2026-08-10', 'active'),
 
@@ -152,11 +173,11 @@ INSERT INTO students (
   (28, 1, 4, 'C9-04', 'Farhan Saeed', 'Farooq Azam', 'male', '2011-12-02', '0301-1122028', '0300-1110009', 'Township, Lahore', 3500, 0, NULL, '2026-08-01', 'active'),
   (29, 1, 4, 'C9-05', 'Sana Javed', 'Malik Nadeem', 'female', '2011-02-20', '0301-1122029', '0300-1110007', 'Cantt, Lahore', 3500, 0, NULL, '2026-08-01', 'active'),
   (30, 1, 4, 'C9-06', 'Wahab Riaz', 'Zeeshan Sheikh', 'male', '2011-05-19', '0301-1122030', '0300-1110010', 'Garden Town, Lahore', 3500, 0, NULL, '2026-08-05', 'active'),
-  (31, 1, 4, 'C9-07', 'Kinza Hashmi', 'Abdul Rehman', 'female', '2011-09-14', '0301-1122031', '0300-1110003', 'Faisal Town, Lahore', 3500, 0, NULL, '2026-08-05', 'active'),
-  (32, 1, 4, 'C9-08', 'Naseem Shah', 'Tariq Mehmood', 'male', '2011-01-31', '0301-1122032', '0300-1110001', 'Iqbal Town, Lahore', 3500, 0, NULL, '2026-08-10', 'active'),
+  (31, 1, 4, 'C9-07', 'Kinza Hashmi', 'Nawaz Sharif Butt', 'female', '2011-09-14', '0301-1122031', '0300-1110008', 'Johar Town, Lahore', 3500, 0, NULL, '2026-08-05', 'active'),
+  (32, 1, 4, 'C9-08', 'Naseem Shah', 'Farooq Azam', 'male', '2011-01-31', '0301-1122032', '0300-1110009', 'Township, Lahore', 3500, 0, NULL, '2026-08-10', 'active'),
 
   -- Class 10 (id 33 to 40)
-  (33, 1, 5, 'C10-01', 'Alizeh Shah', 'Muhammad Asif', 'female', '2010-08-09', '0301-1122033', '0300-1110002', 'Model Town, Lahore', 4000, 0, NULL, '2026-08-01', 'active'),
+  (33, 1, 5, 'C10-01', 'Alizeh Shah', 'Malik Nadeem', 'female', '2010-08-09', '0301-1122033', '0300-1110007', 'Cantt, Lahore', 4000, 0, NULL, '2026-08-01', 'active'),
   (34, 1, 5, 'C10-02', 'Asim Azhar', 'Ahmed Saeed', 'male', '2010-10-29', '0301-1122034', '0300-1110004', 'Wapda Town, Lahore', 4000, 0, NULL, '2026-08-01', 'active'),
   (35, 1, 5, 'C10-03', 'Maya Ali', 'Javed Iqbal Khan', 'female', '2010-04-16', '0301-1122035', '0300-1110005', 'DHA Phase 4, Lahore', 4000, 0, NULL, '2026-08-01', 'active'),
   (36, 1, 5, 'C10-04', 'Shadab Khan', 'Raza Ali', 'male', '2010-11-04', '0301-1122036', '0300-1110006', 'Gulberg II, Lahore', 4000, 0, NULL, '2026-08-01', 'active'),
@@ -169,17 +190,23 @@ ON DUPLICATE KEY UPDATE name=VALUES(name);
 -- ----------------------------------------------------------------------------
 -- 7. PARENT_STUDENTS (Linking Parents to Children)
 -- ----------------------------------------------------------------------------
+DELETE FROM parent_students;
+
 INSERT INTO parent_students (parent_user_id, student_id) VALUES
-  (101, 1), (101, 3), (101, 20), (101, 32), -- Tariq Mehmood (4 kids across batches)
-  (102, 2), (102, 7), (102, 22), (102, 33), -- Muhammad Asif
-  (103, 4), (103, 14), (103, 24), (103, 31), -- Abdul Rehman
-  (104, 5), (104, 15), (104, 25), (104, 34), -- Ahmed Saeed
-  (105, 6), (105, 21), (105, 23), (105, 35), -- Javed Iqbal Khan
-  (106, 8), (106, 18), (106, 26), (106, 36), -- Raza Ali
-  (107, 9), (107, 17), (107, 29), (107, 40), -- Malik Nadeem
-  (108, 10), (108, 11), (108, 27), (108, 37), -- Nawaz Sharif Butt
-  (109, 12), (109, 19), (109, 28), (109, 38), -- Farooq Azam
-  (110, 13), (110, 16), (110, 30), (110, 39)  -- Zeeshan Sheikh
+  -- P1: Tariq Mehmood with exactly 1 child (Student 1)
+  (101, 1),
+  -- P2: Muhammad Asif with exactly 2 children (Student 2, Student 7)
+  (102, 2), (102, 7),
+  -- P3: Abdul Rehman with exactly 3 children (Student 4, Student 14, Student 24)
+  (103, 4), (103, 14), (103, 24),
+  -- Other Parents
+  (104, 5), (104, 15), (104, 20), (104, 25), (104, 34),
+  (105, 6), (105, 21), (105, 22), (105, 23), (105, 35),
+  (106, 3), (106, 8), (106, 18), (106, 26), (106, 36),
+  (107, 9), (107, 17), (107, 29), (107, 33), (107, 40),
+  (108, 10), (108, 11), (108, 27), (108, 31), (108, 37),
+  (109, 12), (109, 19), (109, 28), (109, 32), (109, 38),
+  (110, 13), (110, 16), (110, 30), (110, 39)
 ON DUPLICATE KEY UPDATE parent_user_id=VALUES(parent_user_id);
 
 -- ----------------------------------------------------------------------------
@@ -368,39 +395,51 @@ ON DUPLICATE KEY UPDATE amount=VALUES(amount);
 -- 11. EXAMS & EXAM SUBJECTS
 -- ----------------------------------------------------------------------------
 INSERT INTO exams (id, academy_id, class_id, name, exam_type, start_date, session_label, status) VALUES
-  (1, 1, 4, 'Monthly Assessment 1 (October)', 'monthly', '2026-10-20', '2026-27', 'published'),
-  (2, 1, 4, 'Mid-Term Examination 2026', 'mid_term', '2026-11-25', '2026-27', 'upcoming')
-ON DUPLICATE KEY UPDATE name=VALUES(name);
+  (1, 1, 1, 'Class 6 Monthly Assessment', 'monthly', '2026-10-20', '2026-27', 'published'),
+  (2, 1, 2, 'Class 7 Monthly Assessment', 'monthly', '2026-10-22', '2026-27', 'published'),
+  (3, 1, 3, 'Class 8 Monthly Assessment', 'monthly', '2026-10-25', '2026-27', 'published'),
+  (4, 1, 4, 'Class 9 Mid-Term Examination', 'mid_term', '2026-11-20', '2026-27', 'published'),
+  (5, 1, 5, 'Class 10 Mid-Term Examination', 'mid_term', '2026-11-22', '2026-27', 'upcoming')
+ON DUPLICATE KEY UPDATE 
+  class_id=VALUES(class_id),
+  name=VALUES(name),
+  exam_type=VALUES(exam_type),
+  start_date=VALUES(start_date),
+  session_label=VALUES(session_label),
+  status=VALUES(status);
 
 INSERT INTO exam_subjects (id, exam_id, subject_id, total_marks, passing_marks) VALUES
-  (1, 1, 1, 50, 20), -- Math (50 max)
-  (2, 1, 5, 50, 20), -- Physics (50 max)
-  (3, 2, 1, 100, 40), -- Math Midterm
-  (4, 2, 5, 100, 40)  -- Physics Midterm
+  -- Exam 1 (Class 6): Math (T1) and English (unassigned)
+  (1, 1, 1, 50, 20),
+  (2, 1, 2, 50, 20),
+  -- Exam 2 (Class 7): General Science (T2)
+  (3, 2, 4, 50, 20),
+  -- Exam 3 (Class 8): Physics (T2)
+  (4, 3, 5, 50, 20),
+  -- Exam 4 (Class 9): English (T3), Chemistry (T3), Math (unassigned)
+  (5, 4, 2, 100, 40),
+  (6, 4, 6, 100, 40),
+  (7, 4, 1, 100, 40),
+  -- Exam 5 (Class 10): Urdu (T3)
+  (8, 5, 3, 100, 40)
 ON DUPLICATE KEY UPDATE total_marks=VALUES(total_marks);
 
 -- ----------------------------------------------------------------------------
--- 12. EXAM MARKS (For Class 9 Students: ID 25 to 32)
+-- 12. EXAM MARKS
 -- ----------------------------------------------------------------------------
 INSERT INTO marks (academy_id, exam_subject_id, student_id, marks_obtained) VALUES
-  -- Mathematics Exam 1
-  (1, 1, 25, 48.50),
-  (1, 1, 26, 42.00),
-  (1, 1, 27, 39.00),
-  (1, 1, 28, 45.50),
-  (1, 1, 29, 36.00),
-  (1, 1, 30, 41.00),
-  (1, 1, 31, 47.00),
-  (1, 1, 32, 44.00),
-  -- Physics Exam 1
-  (1, 2, 25, 46.00),
-  (1, 2, 26, 44.50),
-  (1, 2, 27, 41.00),
-  (1, 2, 28, 43.00),
-  (1, 2, 29, 38.50),
-  (1, 2, 30, 40.00),
-  (1, 2, 31, 49.00),
-  (1, 2, 32, 42.50)
+  -- Exam 1: Mathematics (Subject 1) for Class 6 Students (ID 1 to 8)
+  (1, 1, 1, 48.00), (1, 1, 2, 42.50), (1, 1, 3, 39.00), (1, 1, 4, 45.00),
+  (1, 1, 5, 36.50), (1, 1, 6, 41.00), (1, 1, 7, 47.00), (1, 1, 8, 44.00),
+  -- Exam 1: English (Subject 2) for Class 6 Students (ID 1 to 8)
+  (1, 2, 1, 44.00), (1, 2, 2, 40.00), (1, 2, 3, 35.00), (1, 2, 4, 42.00),
+  (1, 2, 5, 38.00), (1, 2, 6, 43.00), (1, 2, 7, 46.00), (1, 2, 8, 41.00),
+  -- Exam 2: General Science (Subject 4) for Class 7 Students (ID 9 to 16)
+  (1, 3, 9, 45.00), (1, 3, 10, 41.00), (1, 3, 11, 48.00), (1, 3, 12, 37.00),
+  (1, 3, 13, 44.00), (1, 3, 14, 40.00), (1, 3, 15, 46.00), (1, 3, 16, 42.00),
+  -- Exam 4: English (Subject 2) and Chemistry (Subject 6) for Class 9 Students (ID 25 to 32)
+  (1, 5, 25, 88.00), (1, 5, 26, 82.00), (1, 5, 27, 75.00), (1, 5, 28, 91.00),
+  (1, 6, 25, 85.00), (1, 6, 26, 79.00), (1, 6, 27, 73.00), (1, 6, 28, 89.00)
 ON DUPLICATE KEY UPDATE marks_obtained=VALUES(marks_obtained);
 
 -- ----------------------------------------------------------------------------

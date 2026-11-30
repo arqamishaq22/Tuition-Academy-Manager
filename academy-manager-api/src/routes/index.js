@@ -25,17 +25,43 @@ const router = Router();
 router.get("/health", async (req, res, next) => {
   try {
     let dbStatus = "connected";
+    let dbLatencyMs = 0;
+    const start = Date.now();
     try {
       await pool.query("SELECT 1");
-    } catch (dbErr) {
+      dbLatencyMs = Date.now() - start;
+    } catch {
       dbStatus = "disconnected";
     }
 
-    return sendSuccess(res, {
-      status: "ok",
-      db: dbStatus,
-      time: new Date().toISOString(),
-    });
+    const memoryUsage = process.memoryUsage();
+    const isHealthy = dbStatus === "connected";
+
+    const healthData = {
+      status: isHealthy ? "healthy" : "degraded",
+      db: {
+        status: dbStatus,
+        latencyMs: dbLatencyMs,
+      },
+      uptime: Math.floor(process.uptime()),
+      memory: {
+        rss: `${Math.round(memoryUsage.rss / 1024 / 1024)} MB`,
+        heapUsed: `${Math.round(memoryUsage.heapUsed / 1024 / 1024)} MB`,
+        heapTotal: `${Math.round(memoryUsage.heapTotal / 1024 / 1024)} MB`,
+      },
+      version: process.env.npm_package_version || "1.0.0",
+      timestamp: new Date().toISOString(),
+    };
+
+    if (!isHealthy) {
+      return res.status(503).json({
+        success: false,
+        message: "Service degraded: Database connection unavailable",
+        data: healthData,
+      });
+    }
+
+    return sendSuccess(res, healthData);
   } catch (error) {
     next(error);
   }

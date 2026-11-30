@@ -11,7 +11,7 @@ import dashboardService from "../services/dashboard.service.js";
  * Cached in memory for 60 seconds per academy.
  */
 export const getOverview = asyncHandler(async (req, res) => {
-  const result = await dashboardService.getOverview(req.user.academyId);
+  const result = await dashboardService.getOverview(req.user.academyId, req.user, req.teacherScope);
   return sendSuccess(res, result);
 });
 
@@ -39,7 +39,7 @@ export const getFeeStatus = asyncHandler(async (req, res) => {
  * Attendance percentage for each day of the current week (Mon to Sat).
  */
 export const getAttendanceWeekly = asyncHandler(async (req, res) => {
-  const result = await dashboardService.getAttendanceWeekly(req.user.academyId);
+  const result = await dashboardService.getAttendanceWeekly(req.user.academyId, req.user, req.teacherScope);
   return sendSuccess(res, result);
 });
 
@@ -68,7 +68,16 @@ export const getRecentActivity = asyncHandler(async (req, res) => {
  * Classes ranked by monthly attendance rate.
  */
 export const getTopClasses = asyncHandler(async (req, res) => {
-  const result = await dashboardService.getTopClasses(req.user.academyId);
+  const result = await dashboardService.getTopClasses(req.user.academyId, req.user, req.teacherScope);
+  return sendSuccess(res, result);
+});
+
+/**
+ * 8. GET /dashboard/login-activity
+ * Returns paginated user login/logout/failed_login activities for owner.
+ */
+export const getLoginActivity = asyncHandler(async (req, res) => {
+  const result = await dashboardService.getLoginActivity(req.user.academyId, req.query);
   return sendSuccess(res, result);
 });
 
@@ -80,5 +89,6 @@ export default {
   getFeesDue,
   getRecentActivity,
   getTopClasses,
+  getLoginActivity,
 };
 

@@ -2,7 +2,7 @@ import app from "./app.js";
 import env from "./config/env.js";
 import { testConnection, pool } from "./config/db.js";
 import logger from "./utils/logger.js";
-import { initJobs } from "./jobs/index.js";
+import { initJobs, stopJobs } from "./jobs/index.js";
 
 let server;
 
@@ -47,6 +47,9 @@ async function startServer() {
 // ============================================================================
 async function gracefulShutdown(signal) {
   logger.info(`Received ${signal}. Shutting down gracefully...`);
+
+  // Stop background cron jobs
+  stopJobs();
 
   if (server) {
     server.close(async () => {

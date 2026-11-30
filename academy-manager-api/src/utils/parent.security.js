@@ -15,13 +15,25 @@ import ApiError from "./ApiError.js";
  * @param {number} academyId - Tenant Academy ID
  * @returns {Promise<object>} - Validated student record
  */
-export async function assertParentOwnsStudent(parentId, studentId, academyId) {
+export async function assertParentOwnsStudent(parentId, studentId, academyId = null) {
   const pId = Number(parentId);
   const sId = Number(studentId);
-  const aId = Number(academyId);
+  const aId = academyId ? Number(academyId) : null;
 
-  if (!pId || !sId || !aId) {
+  if (!pId || !sId) {
     throw ApiError.notFound("Student record not found or not associated with your account.");
+  }
+
+  const whereClauses = [
+    "ps.parent_user_id = :pId",
+    "ps.student_id = :sId",
+    "s.deleted_at IS NULL",
+  ];
+  const params = { pId, sId };
+
+  if (aId) {
+    whereClauses.push("s.academy_id = :aId");
+    params.aId = aId;
   }
 
   const rows = await query(
@@ -46,12 +58,9 @@ export async function assertParentOwnsStudent(parentId, studentId, academyId) {
      JOIN students s ON ps.student_id = s.id
      JOIN classes c ON s.class_id = c.id
      LEFT JOIN teachers t ON c.teacher_id = t.id
-     WHERE ps.parent_user_id = :pId
-       AND ps.student_id = :sId
-       AND s.academy_id = :aId
-       AND s.deleted_at IS NULL
+     WHERE ${whereClauses.join(" AND ")}
      LIMIT 1`,
-    { pId, sId, aId }
+    params
   );
 
   if (!rows || rows.length === 0) {

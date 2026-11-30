@@ -4,7 +4,7 @@ import { getPagination } from "../utils/pagination.js";
 import teacherService from "../services/teacher.service.js";
 
 export const getAllTeachers = asyncHandler(async (req, res) => {
-  const { page, limit, offset, formatMeta } = getPagination(req, 10);
+  const { limit, offset, formatMeta } = getPagination(req, 10);
   const { q } = req.query;
 
   const { teachers, total } = await teacherService.getAllTeachers(

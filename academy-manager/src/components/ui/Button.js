@@ -61,7 +61,9 @@ export function Button({
       ) : (
         LeftIcon && <LeftIcon className={cn("shrink-0", iconSizes[size] || iconSizes.md)} />
       )}
-      <span>{children}</span>
+      {children && (
+        <span className="inline-flex items-center justify-center gap-1.5">{children}</span>
+      )}
       {!isLoading && RightIcon && (
         <RightIcon className={cn("shrink-0", iconSizes[size] || iconSizes.md)} />
       )}

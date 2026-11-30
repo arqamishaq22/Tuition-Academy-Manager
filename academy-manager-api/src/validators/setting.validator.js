@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { normalizePakistaniPhone } from "../utils/phone.js";
 
 const allowedPlaceholders = new Set(["student", "amount", "dueDate", "month", "academy"]);
 
