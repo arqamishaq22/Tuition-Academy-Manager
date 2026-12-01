@@ -1,3 +1,4 @@
+import "./test-env.js";
 import app from "../src/app.js";
 import { pool, testConnection, query } from "../src/config/db.js";
 
@@ -74,6 +75,21 @@ async function runTests() {
     console.log(`    Parent POST /exams: status ${parentCreate.status} (expected 403)`);
     if (parentCreate.status !== 403) {
       throw new Error(`Parent should receive 403 on create exam, got ${parentCreate.status}`);
+    }
+
+    // Parent attempting to access exam results or report cards -> 403 Forbidden
+    for (const path of [
+      "/exams/student/2/results",
+      "/exams/1/results",
+      "/exams/1/report-card/2",
+    ]) {
+      const parentResultRes = await fetch(`${baseUrl}${path}`, {
+        headers: { Authorization: `Bearer ${parentToken}` },
+      });
+      console.log(`    Parent GET ${path}: status ${parentResultRes.status} (expected 403)`);
+      if (parentResultRes.status !== 403) {
+        throw new Error(`Parent should receive 403 on ${path}, got ${parentResultRes.status}`);
+      }
     }
 
     // Teacher attempting to create exam for unassigned Class 4 -> 403 Forbidden

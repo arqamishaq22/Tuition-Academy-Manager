@@ -1,3 +1,4 @@
+import "./test-env.js";
 import request from "supertest";
 import app from "../src/app.js";
 import { testConnection, query } from "../src/config/db.js";

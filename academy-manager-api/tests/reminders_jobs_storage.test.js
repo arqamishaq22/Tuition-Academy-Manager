@@ -1,3 +1,4 @@
+import "./test-env.js";
 import path from "path";
 import fs from "fs";
 import app from "../src/app.js";

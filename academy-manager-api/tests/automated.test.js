@@ -354,6 +354,26 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
       assert.equal(res.status, 403, "Parent accessing dashboard must be blocked with 403 Forbidden");
     });
 
+    it("Parent cannot access exam result or report-card routes (returns 403)", async () => {
+      const endpoints = [
+        `/api/v1/exams/student/${otherStudentId}/results`,
+        "/api/v1/exams/1/results",
+        `/api/v1/exams/1/report-card/${otherStudentId}`,
+      ];
+
+      for (const endpoint of endpoints) {
+        const res = await request(app)
+          .get(endpoint)
+          .set("Authorization", `Bearer ${parentToken}`);
+
+        assert.equal(
+          res.status,
+          403,
+          `Parent accessing ${endpoint} must be blocked with 403 Forbidden (got ${res.status})`
+        );
+      }
+    });
+
     it("Parent cannot view another parent's child details (returns 404)", async () => {
       const res = await request(app)
         .get(`/api/v1/parent/children/${otherStudentId}/summary`)

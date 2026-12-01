@@ -18,7 +18,11 @@ const DB_NAME = process.env.DB_NAME || "academy_manager";
 async function runSeed() {
   const seedPath = path.join(__dirname, "../database/seed.sql");
   console.log(`Reading seed script from ${seedPath}...`);
-  let sql = fs.readFileSync(seedPath, "utf-8");
+  let sql = fs
+    .readFileSync(seedPath, "utf-8")
+    .replace(/^\s*USE\s+`?academy_manager`?\s*;\s*$/gim, "");
+
+  console.log(`Target database: ${DB_NAME} on ${DB_HOST}:${DB_PORT}`);
 
   const conn = await mysql.createConnection({
     host: DB_HOST,

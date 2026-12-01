@@ -1,3 +1,4 @@
+import "./test-env.js";
 import app from "../src/app.js";
 import { pool, testConnection, query } from "../src/config/db.js";
 

@@ -1,3 +1,4 @@
+import "./test-env.js";
 import app from "../src/app.js";
 import { testConnection, query, pool } from "../src/config/db.js";
 import { createStudent } from "../src/services/student.service.js";
