@@ -3,32 +3,22 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Users,
   UserPlus,
   Download,
   Upload,
   Search,
-  Filter,
   List,
   LayoutGrid,
   Eye,
   Pencil,
   Trash2,
-  Phone,
-  Calendar,
-  Wallet,
   AlertCircle,
-  CheckCircle2,
   X,
   Camera,
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
-  BookOpen,
-  MapPin,
-  Clock,
   SearchX,
-  GraduationCap,
   RefreshCw,
 } from "lucide-react";
 
@@ -36,7 +26,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Badge } from "@/components/ui/Badge";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { Modal } from "@/components/ui/Modal";
 import { Tabs } from "@/components/ui/Tabs";
@@ -44,17 +34,35 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/Table";
 import { useToast } from "@/context/ToastContext";
 import { useAuth } from "@/context/AuthContext";
-import { useApi, globalMutate } from "@/hooks/useApi";
+import { useApi } from "@/hooks/useApi";
 import { studentService } from "@/services/studentService";
 import { classService } from "@/services/classService";
 import { ApiError } from "@/lib/api";
 import { isValidPakistaniPhone } from "@/lib/utils";
 
 const PAGE_SIZE = 10;
+const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api/v1").replace(
+  /\/api\/v1\/?$/,
+  ""
+);
+
+function resolveStudentPhotoUrl(photoUrl) {
+  if (!photoUrl) return null;
+  if (/^https?:\/\//i.test(photoUrl)) return photoUrl;
+  return `${API_ORIGIN}${photoUrl.startsWith("/") ? "" : "/"}${photoUrl}`;
+}
+
+function getFeeBadgeVariant(status) {
+  if (status === "paid") return "success";
+  if (status === "overdue") return "danger";
+  if (status === "unbilled") return "neutral";
+  return "warning";
+}
 
 export default function StudentsPage() {
   const toast = useToast();
   const { user } = useAuth();
+  const canManageStudents = user?.role === "owner" || user?.role === "staff";
   const isTeacher = user?.role === "teacher";
   const fileInputRef = useRef(null);
   const avatarInputRef = useRef(null);
@@ -63,7 +71,7 @@ export default function StudentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedClass, setSelectedClass] = useState("all");
-  const [feeStatusFilter, setFeeStatusFilter] = useState("all"); // all | paid | pending | overdue
+  const [feeStatusFilter, setFeeStatusFilter] = useState("all"); // all | paid | pending | partial | overdue | unbilled
   const [viewMode, setViewMode] = useState("table"); // "table" | "card"
 
   // Sorting state
@@ -79,6 +87,8 @@ export default function StudentsPage() {
   const [deletingStudent, setDeletingStudent] = useState(null);
   const [selectedStudentId, setSelectedStudentId] = useState(null); // for right-side drawer
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
 
@@ -108,7 +118,11 @@ export default function StudentsPage() {
   }, [searchQuery]);
 
   // 2. Fetch Classes for dropdown & filter
-  const { data: classesData } = useApi("classes-list", () => classService.getClasses());
+  const {
+    data: classesData,
+    error: classesError,
+    refetch: refetchClasses,
+  } = useApi("classes-list", () => classService.getClasses());
   const classesList = useMemo(() => (Array.isArray(classesData) ? classesData : []), [classesData]);
 
   // Class options for select
@@ -148,7 +162,12 @@ export default function StudentsPage() {
   const totalCount = studentsMeta?.total || studentsList.length;
 
   // 4. Fetch Selected Student Details for Drawer
-  const { data: studentProfile, loading: isLoadingProfile, refetch: refetchProfile } = useApi(
+  const {
+    data: studentProfile,
+    loading: isLoadingProfile,
+    error: profileError,
+    refetch: refetchProfile,
+  } = useApi(
     selectedStudentId ? `student-profile-${selectedStudentId}` : null,
     () => studentService.getStudentById(selectedStudentId)
   );
@@ -323,6 +342,7 @@ export default function StudentsPage() {
   // Confirm Delete
   const handleConfirmDelete = async () => {
     if (!deletingStudent) return;
+    setIsDeleting(true);
     try {
       await studentService.deleteStudent(deletingStudent.id);
       toast.success(`${deletingStudent.name} (${deletingStudent.rollNo || deletingStudent.rollNumber}) deleted.`);
@@ -333,11 +353,14 @@ export default function StudentsPage() {
       refetchStudents();
     } catch (err) {
       toast.error(err.message || "Failed to delete student.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
   // CSV Export
   const handleExport = async () => {
+    setIsExporting(true);
     try {
       await studentService.exportCsv({
         q: debouncedSearch || undefined,
@@ -347,6 +370,8 @@ export default function StudentsPage() {
       toast.success("Student directory exported to CSV.");
     } catch (err) {
       toast.error(err.message || "Export failed.");
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -358,7 +383,8 @@ export default function StudentsPage() {
     setIsImporting(true);
     try {
       const res = await studentService.importCsv(file);
-      toast.success(`CSV Import completed! Created: ${res.data?.created || 0}, Skipped: ${res.data?.skipped || 0}`);
+      const importedCount = res.data?.inserted ?? res.data?.created ?? 0;
+      toast.success(`CSV Import completed! Imported: ${importedCount}, Skipped: ${res.data?.skipped || 0}`);
       refetchStudents();
     } catch (err) {
       toast.error(err.message || "Failed to import CSV file.");
@@ -397,21 +423,25 @@ export default function StudentsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Hidden file inputs for CSV import and Photo upload */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".csv"
-        className="hidden"
-        onChange={handleImportFile}
-      />
-      <input
-        ref={avatarInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="hidden"
-        onChange={handlePhotoUpload}
-      />
+      {/* Hidden file inputs for CSV import and Photo upload (Owner / Staff only) */}
+      {canManageStudents && (
+        <>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv"
+            className="hidden"
+            onChange={handleImportFile}
+          />
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={handlePhotoUpload}
+          />
+        </>
+      )}
 
       {/* 1. HEADER ROW */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
@@ -424,8 +454,8 @@ export default function StudentsPage() {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2.5">
-          {!isTeacher && (
+        {canManageStudents && (
+          <div className="flex items-center space-x-2.5">
             <Button
               variant="outline"
               size="sm"
@@ -436,19 +466,18 @@ export default function StudentsPage() {
             >
               Import CSV
             </Button>
-          )}
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExport}
-            leftIcon={Download}
-            className="text-xs"
-          >
-            Export CSV
-          </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExport}
+              isLoading={isExporting}
+              leftIcon={Download}
+              className="text-xs"
+            >
+              Export CSV
+            </Button>
 
-          {!isTeacher && (
             <Button
               variant="primary"
               size="sm"
@@ -458,8 +487,8 @@ export default function StudentsPage() {
             >
               Admit student
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* 2. SEARCH & FILTER CONTROLS BAR */}
@@ -514,7 +543,9 @@ export default function StudentsPage() {
                     { value: "all", label: "All Fee Status" },
                     { value: "paid", label: "Paid" },
                     { value: "pending", label: "Pending" },
+                    { value: "partial", label: "Partial" },
                     { value: "overdue", label: "Overdue" },
+                    { value: "unbilled", label: "Unbilled" },
                   ]}
                 />
               </div>
@@ -553,6 +584,19 @@ export default function StudentsPage() {
         </div>
       </Card>
 
+      {/* Classes Load Warning */}
+      {classesError && (
+        <Card className="p-3 border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/20 flex items-center justify-between gap-3">
+          <div className="flex items-center space-x-2 text-xs text-amber-800 dark:text-amber-200">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>Failed to load class batches: {classesError.message}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => refetchClasses()} leftIcon={RefreshCw} className="text-xs h-7">
+            Retry
+          </Button>
+        </Card>
+      )}
+
       {/* 3. STUDENT DIRECTORY (Table or Card View) */}
       {isLoadingStudents ? (
         <Card className="p-6">
@@ -589,7 +633,9 @@ export default function StudentsPage() {
           <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
             {searchQuery || selectedClass !== "all" || feeStatusFilter !== "all"
               ? "No student records matched your search query or filter selection."
-              : "No students admitted yet. Click 'Admit student' to register your first profile."}
+              : canManageStudents
+              ? "No students admitted yet. Click 'Admit student' to register your first profile."
+              : "No students are currently assigned to your classes."}
           </p>
           <div className="mt-4 flex justify-center space-x-2">
             {(searchQuery || selectedClass !== "all" || feeStatusFilter !== "all") && (
@@ -597,9 +643,11 @@ export default function StudentsPage() {
                 Clear filters
               </Button>
             )}
-            <Button size="sm" variant="primary" onClick={handleOpenAddModal} leftIcon={UserPlus}>
-              Admit student
-            </Button>
+            {canManageStudents && (
+              <Button size="sm" variant="primary" onClick={handleOpenAddModal} leftIcon={UserPlus}>
+                Admit student
+              </Button>
+            )}
           </div>
         </Card>
       ) : viewMode === "table" ? (
@@ -646,7 +694,11 @@ export default function StudentsPage() {
                       {/* Avatar & Name */}
                       <TableCell>
                         <div className="flex items-center space-x-3">
-                          <Avatar name={student.name} size="sm" />
+                          <Avatar
+                            src={resolveStudentPhotoUrl(student.photoUrl || student.photo_url)}
+                            name={student.name}
+                            size="sm"
+                          />
                           <div>
                             <span className="font-heading font-bold text-xs text-slate-900 dark:text-white block">
                               {student.name}
@@ -696,9 +748,7 @@ export default function StudentsPage() {
                       {!isTeacher && (
                         <TableCell>
                           <Badge
-                            variant={
-                              feeStatus === "paid" ? "success" : feeStatus === "overdue" ? "danger" : "warning"
-                            }
+                            variant={getFeeBadgeVariant(feeStatus)}
                             className="capitalize text-[10px] px-2 py-0.5"
                           >
                             {feeStatus}
@@ -716,7 +766,7 @@ export default function StudentsPage() {
                           >
                             <Eye className="h-4 w-4" />
                           </button>
-                          {!isTeacher && (
+                          {canManageStudents && (
                             <>
                               <button
                                 onClick={() => handleOpenEditModal(student)}
@@ -764,7 +814,11 @@ export default function StudentsPage() {
                   {/* Card Header: Avatar & Status */}
                   <div className="flex items-start justify-between">
                     <div className="flex items-center space-x-3">
-                      <Avatar name={student.name} size="md" />
+                      <Avatar
+                        src={resolveStudentPhotoUrl(student.photoUrl || student.photo_url)}
+                        name={student.name}
+                        size="md"
+                      />
                       <div>
                         <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
                           {student.name}
@@ -776,9 +830,7 @@ export default function StudentsPage() {
                     </div>
                     {!isTeacher && (
                       <Badge
-                        variant={
-                          feeStatus === "paid" ? "success" : feeStatus === "overdue" ? "danger" : "warning"
-                        }
+                        variant={getFeeBadgeVariant(feeStatus)}
                         className="capitalize text-[10px]"
                       >
                         {feeStatus}
@@ -814,7 +866,7 @@ export default function StudentsPage() {
                 {/* Card Actions */}
                 <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3 mt-4">
                   <div className="flex items-center space-x-1">
-                    {!isTeacher && (
+                    {canManageStudents && (
                       <>
                         <button
                           onClick={() => handleOpenEditModal(student)}
@@ -1019,10 +1071,10 @@ export default function StudentsPage() {
           </p>
 
           <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <Button variant="outline" size="sm" onClick={() => setDeletingStudent(null)}>
+            <Button variant="outline" size="sm" onClick={() => setDeletingStudent(null)} disabled={isDeleting}>
               Cancel
             </Button>
-            <Button variant="danger" size="sm" onClick={handleConfirmDelete}>
+            <Button variant="danger" size="sm" onClick={handleConfirmDelete} isLoading={isDeleting}>
               Delete Student
             </Button>
           </div>
@@ -1052,7 +1104,7 @@ export default function StudentsPage() {
               transition={{ type: "spring", stiffness: 300, damping: 30 }}
               className="relative z-10 w-full max-w-md h-full bg-white dark:bg-[#131A2E] shadow-2xl p-6 overflow-y-auto flex flex-col justify-between"
             >
-              {isLoadingProfile || !studentProfile ? (
+              {isLoadingProfile ? (
                 <div className="space-y-4 animate-pulse">
                   <div className="flex items-center space-x-3 pb-4 border-b border-slate-100 dark:border-slate-800">
                     <Skeleton className="h-12 w-12 rounded-full" />
@@ -1064,21 +1116,55 @@ export default function StudentsPage() {
                   <Skeleton className="h-20 w-full rounded-xl" />
                   <Skeleton className="h-32 w-full rounded-xl" />
                 </div>
+              ) : profileError ? (
+                <div className="py-12 text-center space-y-4">
+                  <div className="h-12 w-12 rounded-xl bg-rose-50 text-rose-500 mx-auto flex items-center justify-center">
+                    <AlertCircle className="h-6 w-6" />
+                  </div>
+                  <h3 className="font-heading text-base font-bold text-slate-800 dark:text-slate-200">
+                    Failed to load student profile
+                  </h3>
+                  <p className="text-xs text-slate-400 max-w-xs mx-auto">{profileError.message}</p>
+                  <div className="flex justify-center space-x-2">
+                    <Button variant="outline" size="sm" onClick={() => setSelectedStudentId(null)}>
+                      Close
+                    </Button>
+                    <Button variant="primary" size="sm" onClick={() => refetchProfile()} leftIcon={RefreshCw}>
+                      Retry
+                    </Button>
+                  </div>
+                </div>
+              ) : !studentProfile ? (
+                <div className="py-12 text-center space-y-3">
+                  <SearchX className="h-10 w-10 text-slate-300 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    Student record not found
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => setSelectedStudentId(null)}>
+                    Close
+                  </Button>
+                </div>
               ) : (
                 <div className="space-y-6">
                   {/* Drawer Header */}
                   <div className="flex items-start justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
                     <div className="flex items-center space-x-3">
                       <div className="relative group">
-                        <Avatar name={studentProfile.name} size="lg" />
-                        <button
-                          onClick={() => avatarInputRef.current?.click()}
-                          disabled={isUploadingPhoto}
-                          className="absolute inset-0 bg-black/40 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-white"
-                          title="Upload Photo"
-                        >
-                          <Camera className="h-4 w-4" />
-                        </button>
+                        <Avatar
+                          src={resolveStudentPhotoUrl(studentProfile.photoUrl || studentProfile.photo_url)}
+                          name={studentProfile.name}
+                          size="lg"
+                        />
+                        {canManageStudents && (
+                          <button
+                            onClick={() => avatarInputRef.current?.click()}
+                            disabled={isUploadingPhoto}
+                            className="absolute inset-0 bg-black/40 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-white"
+                            title="Upload Photo"
+                          >
+                            <Camera className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                       <div>
                         <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-white">
@@ -1144,13 +1230,17 @@ export default function StudentsPage() {
                             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
                               <span className="text-slate-400">Address:</span>
                               <span className="font-medium text-slate-700 dark:text-slate-300">
-                                {studentProfile.address || "Lahore, Pakistan"}
+                                {studentProfile.address || "N/A"}
                               </span>
                             </div>
                             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
                               <span className="text-slate-400">Current Month Attendance:</span>
                               <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                {studentProfile.attendanceSummary?.attendancePercent || studentProfile.attendanceRate || 100}%
+                                {studentProfile.attendanceSummary?.attendance_percentage ??
+                                  studentProfile.attendanceSummary?.attendancePercent ??
+                                  studentProfile.attendanceRate ??
+                                  0}
+                                %
                               </span>
                             </div>
                           </div>
@@ -1163,33 +1253,35 @@ export default function StudentsPage() {
                               label: "Recent Fees",
                               content: (
                                 <div className="space-y-2.5 text-xs">
-                                  {Array.isArray(studentProfile.recentFees) && studentProfile.recentFees.length > 0 ? (
-                                    studentProfile.recentFees.map((f, i) => (
-                                      <div
-                                        key={f.id || i}
-                                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 flex items-center justify-between"
-                                      >
-                                        <div>
-                                          <p className="font-bold text-slate-800 dark:text-slate-200">
-                                            {f.month ? `Month ${f.month}, ${f.year}` : "Tuition Fee"}
-                                          </p>
-                                          <p className="text-[11px] text-slate-400 font-mono">
-                                            Paid: Rs. {Number(f.paidAmount || f.paid_amount || 0).toLocaleString()}
-                                          </p>
-                                        </div>
-                                        <Badge
-                                          variant={
-                                            f.status === "paid" ? "success" : f.status === "overdue" ? "danger" : "warning"
-                                          }
-                                          className="capitalize text-[10px]"
+                                  {(() => {
+                                    const feeList = studentProfile.feeRecords || studentProfile.recentFees || [];
+                                    return Array.isArray(feeList) && feeList.length > 0 ? (
+                                      feeList.map((f, i) => (
+                                        <div
+                                          key={f.id || i}
+                                          className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 flex items-center justify-between"
                                         >
-                                          {f.status}
-                                        </Badge>
-                                      </div>
-                                    ))
-                                  ) : (
-                                    <p className="py-6 text-center text-slate-400">No fee records found.</p>
-                                  )}
+                                          <div>
+                                            <p className="font-bold text-slate-800 dark:text-slate-200">
+                                              {f.month ? `Month ${f.month}, ${f.year}` : "Tuition Fee"}
+                                            </p>
+                                            <p className="text-[11px] text-slate-400 font-mono">
+                                              Paid: Rs. {Number(f.paidAmount ?? f.paid_amount ?? 0).toLocaleString()} / Rs.{" "}
+                                              {Number(f.amount ?? 0).toLocaleString()}
+                                            </p>
+                                          </div>
+                                          <Badge
+                                            variant={getFeeBadgeVariant(f.status)}
+                                            className="capitalize text-[10px]"
+                                          >
+                                            {f.status}
+                                          </Badge>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <p className="py-6 text-center text-slate-400">No fee records found.</p>
+                                    );
+                                  })()}
                                 </div>
                               ),
                             },
@@ -1200,28 +1292,32 @@ export default function StudentsPage() {
                         label: "Exam Results",
                         content: (
                           <div className="space-y-2.5 text-xs">
-                            {Array.isArray(studentProfile.latestResults) && studentProfile.latestResults.length > 0 ? (
-                              studentProfile.latestResults.map((r, i) => (
-                                <div
-                                  key={r.examId || i}
-                                  className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 flex items-center justify-between"
-                                >
-                                  <div>
-                                    <p className="font-bold text-slate-800 dark:text-slate-200">
-                                      {r.examName || "Assessment"}
-                                    </p>
-                                    <p className="text-[11px] text-slate-400">
-                                      Score: {r.obtainedMarks}/{r.totalMarks} ({r.percentage}%)
-                                    </p>
+                            {(() => {
+                              const resultsList = studentProfile.examResults || studentProfile.latestResults || [];
+                              return Array.isArray(resultsList) && resultsList.length > 0 ? (
+                                resultsList.map((r, i) => (
+                                  <div
+                                    key={r.examId || `${r.exam_name}-${r.subject_name}-${i}`}
+                                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 flex items-center justify-between"
+                                  >
+                                    <div>
+                                      <p className="font-bold text-slate-800 dark:text-slate-200">
+                                        {r.exam_name || r.examName || "Assessment"}
+                                        {r.subject_name ? ` • ${r.subject_name}` : ""}
+                                      </p>
+                                      <p className="text-[11px] text-slate-400">
+                                        Score: {r.marks_obtained ?? r.obtainedMarks}/{r.total_marks ?? r.totalMarks} ({r.percentage}%)
+                                      </p>
+                                    </div>
+                                    <Badge variant={r.isPassed !== false ? "success" : "danger"}>
+                                      Grade {r.grade || "A"}
+                                    </Badge>
                                   </div>
-                                  <Badge variant={r.isPassed !== false ? "success" : "danger"}>
-                                    Grade {r.grade || "A"}
-                                  </Badge>
-                                </div>
-                              ))
-                            ) : (
-                              <p className="py-6 text-center text-slate-400">No published results yet.</p>
-                            )}
+                                ))
+                              ) : (
+                                <p className="py-6 text-center text-slate-400">No published results yet.</p>
+                              );
+                            })()}
                           </div>
                         ),
                       },
@@ -1232,28 +1328,33 @@ export default function StudentsPage() {
 
               {/* Drawer Footer Buttons */}
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => avatarInputRef.current?.click()}
-                  leftIcon={Camera}
-                  className="text-xs"
-                >
-                  Upload Photo
-                </Button>
+                <div>
+                  {canManageStudents && studentProfile && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => avatarInputRef.current?.click()}
+                      isLoading={isUploadingPhoto}
+                      leftIcon={Camera}
+                      className="text-xs"
+                    >
+                      Upload Photo
+                    </Button>
+                  )}
+                </div>
 
                 <div className="flex space-x-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      if (studentProfile) handleOpenEditModal(studentProfile);
-                    }}
-                    leftIcon={Pencil}
-                    className="text-xs"
-                  >
-                    Edit
-                  </Button>
+                  {canManageStudents && studentProfile && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleOpenEditModal(studentProfile)}
+                      leftIcon={Pencil}
+                      className="text-xs"
+                    >
+                      Edit
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="primary"

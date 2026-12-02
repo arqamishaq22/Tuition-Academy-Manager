@@ -17,7 +17,7 @@ export const studentService = {
   importCsv: (file) => {
     const formData = new FormData();
     formData.append("file", file);
-    return api.upload("/students/import", formData);
+    return api.upload("/students/bulk-import", formData);
   },
 
   exportCsv: (params = {}) => {
