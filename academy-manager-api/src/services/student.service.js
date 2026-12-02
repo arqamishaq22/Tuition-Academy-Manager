@@ -6,6 +6,35 @@ import { clearDashboardCache } from "../utils/cache.js";
 import { normalizePakistaniPhone } from "../utils/phone.js";
 
 /**
+ * Generates a cryptographically random temporary password (>= 12 chars)
+ * containing uppercase, lowercase, and numeric characters.
+ */
+function generateParentTemporaryPassword(length = 14) {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const all = upper + lower + digits;
+
+  const chars = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+  ];
+
+  const targetLength = Math.max(length, 12);
+  while (chars.length < targetLength) {
+    chars.push(all[crypto.randomInt(all.length)]);
+  }
+
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+
+  return chars.join("");
+}
+
+/**
  * Finds an existing parent user by phone or creates one with a secure random password,
  * then links the parent user to the newly created student.
  */
@@ -22,11 +51,15 @@ async function ensureParentAccount(conn, { academyId, parentPhone, fatherName, s
   );
 
   let parentUserId = null;
+  let generatedTempPassword = null;
   if (existingParents && existingParents.length > 0) {
     parentUserId = existingParents[0].id;
   } else {
     const isTemporaryPassword = !parentPassword;
-    const tempPassword = parentPassword || crypto.randomBytes(16).toString("hex");
+    const tempPassword = parentPassword || generateParentTemporaryPassword(14);
+    if (isTemporaryPassword) {
+      generatedTempPassword = tempPassword;
+    }
     const passwordHash = await bcrypt.hash(tempPassword, 10);
     const parentEmail = `parent.${cleanPhone || Date.now()}.${Date.now()}${emailSuffix}@academy${academyId}.local`;
 
@@ -55,7 +88,7 @@ async function ensureParentAccount(conn, { academyId, parentPhone, fatherName, s
     { parentUserId, studentId }
   );
 
-  return parentUserId;
+  return { parentUserId, temporaryPassword: generatedTempPassword };
 }
 
 /**
@@ -544,7 +577,7 @@ export async function createStudent(academyId, data, currentUserId = null) {
     const studentId = studentResult.insertId;
 
     // 6. Automatically create or link Parent User Account
-    const parentUserId = await ensureParentAccount(conn, {
+    const { parentUserId, temporaryPassword: parentTemporaryPassword } = await ensureParentAccount(conn, {
       academyId,
       parentPhone,
       fatherName: data.fatherName,
@@ -552,7 +585,7 @@ export async function createStudent(academyId, data, currentUserId = null) {
       parentPassword: data.parentPassword || null,
     });
 
-    // 7. Audit Log
+    // 7. Audit Log (never log temporary passwords)
     await conn.query(
       `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
        VALUES (:academyId, :userId, 'STUDENT_CREATED', 'students', :studentId, :meta)`,
@@ -582,6 +615,7 @@ export async function createStudent(academyId, data, currentUserId = null) {
       monthlyFee,
       status: data.status || "active",
       parentUserId,
+      ...(parentTemporaryPassword ? { parentTemporaryPassword } : {}),
     };
   });
 

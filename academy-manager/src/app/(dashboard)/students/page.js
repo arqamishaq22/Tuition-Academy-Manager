@@ -20,6 +20,9 @@ import {
   ChevronRight,
   SearchX,
   RefreshCw,
+  Copy,
+  Check,
+  KeyRound,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
@@ -107,6 +110,9 @@ export default function StudentsPage() {
     gender: "male",
   });
   const [formErrors, setFormErrors] = useState({});
+  const [formGeneralError, setFormGeneralError] = useState("");
+  const [createdParentCredentials, setCreatedParentCredentials] = useState(null);
+  const [copiedTempPassword, setCopiedTempPassword] = useState(false);
 
   // 1. Debounce Search Query (400ms)
   useEffect(() => {
@@ -214,6 +220,7 @@ export default function StudentsPage() {
       gender: "male",
     });
     setFormErrors({});
+    setFormGeneralError("");
     setIsFormModalOpen(true);
 
     // Fetch official next available roll number from backend
@@ -252,6 +259,7 @@ export default function StudentsPage() {
       gender: student.gender || "male",
     });
     setFormErrors({});
+    setFormGeneralError("");
     setIsFormModalOpen(true);
   };
 
@@ -294,10 +302,12 @@ export default function StudentsPage() {
   // Save Student (Add / Edit)
   const handleSaveStudent = async (e) => {
     e.preventDefault();
+    setFormGeneralError("");
     if (!validateStudentForm()) return;
 
     setIsSaving(true);
     setFormErrors({});
+    setFormGeneralError("");
     try {
       const payload = {
         name: formData.name.trim(),
@@ -319,20 +329,46 @@ export default function StudentsPage() {
       } else {
         const res = await studentService.createStudent(payload);
         toast.success(`${formData.name} enrolled with Roll #${res.data?.rollNo || "assigned"}.`);
+        if (res.data?.parentTemporaryPassword) {
+          setCopiedTempPassword(false);
+          setCreatedParentCredentials({
+            studentName: res.data?.name || formData.name.trim(),
+            rollNo: res.data?.rollNo || "Assigned",
+            parentPhone: res.data?.parentPhone || formData.parentPhone.trim(),
+            temporaryPassword: res.data.parentTemporaryPassword,
+          });
+        }
       }
 
       setIsFormModalOpen(false);
       refetchStudents();
       if (selectedStudentId) refetchProfile();
     } catch (err) {
-      if (err instanceof ApiError && err.fieldErrors?.length) {
+      if (err instanceof ApiError) {
         const map = {};
-        err.fieldErrors.forEach((fe) => {
-          map[fe.field] = fe.message;
-        });
+        const generalMessages = [];
+        if (Array.isArray(err.fieldErrors)) {
+          err.fieldErrors.forEach((fe) => {
+            if (fe?.field) {
+              map[fe.field] = fe.message;
+            } else if (fe?.message) {
+              generalMessages.push(fe.message);
+            }
+          });
+        }
         setFormErrors(map);
+        const bannerMsg =
+          generalMessages.length > 0
+            ? generalMessages.join(" ")
+            : err.message || "Failed to save student record.";
+        setFormGeneralError(bannerMsg);
+        if (Object.keys(map).length === 0) {
+          toast.error(bannerMsg);
+        }
       } else {
-        toast.error(err.message || "Failed to save student record.");
+        const msg = err.message || "Failed to save student record.";
+        setFormGeneralError(msg);
+        toast.error(msg);
       }
     } finally {
       setIsSaving(false);
@@ -955,6 +991,13 @@ export default function StudentsPage() {
         title={editingStudent ? "Edit Student Profile" : "Admit New Student"}
       >
         <form onSubmit={handleSaveStudent} className="space-y-4 text-left">
+          {formGeneralError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300 flex items-start space-x-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{formGeneralError}</span>
+            </div>
+          )}
+
           {/* Full Name & Father Name */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
@@ -1003,7 +1046,7 @@ export default function StudentsPage() {
             />
           </div>
 
-          {/* DOB & Parent Phone */}
+          {/* DOB & Gender */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               id="dateOfBirth"
@@ -1011,7 +1054,24 @@ export default function StudentsPage() {
               label="Date of Birth"
               value={formData.dateOfBirth}
               onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
+              error={formErrors.dateOfBirth}
             />
+            <Select
+              id="gender"
+              label="Gender"
+              value={formData.gender}
+              onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+              options={[
+                { value: "male", label: "Male" },
+                { value: "female", label: "Female" },
+                { value: "other", label: "Other" },
+              ]}
+              error={formErrors.gender}
+            />
+          </div>
+
+          {/* Parent Phone & Student Phone */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               id="parentPhone"
               type="tel"
@@ -1021,17 +1081,29 @@ export default function StudentsPage() {
               onChange={(e) => setFormData({ ...formData, parentPhone: e.target.value })}
               error={formErrors.parentPhone}
             />
+            <Input
+              id="phone"
+              type="tel"
+              label="Student Mobile (Optional)"
+              placeholder="0300-1234567"
+              value={formData.phone}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+              error={formErrors.phone}
+            />
           </div>
 
-          {/* Address & Monthly Fee */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              id="address"
-              label="Residential Address"
-              placeholder="e.g. Johar Town, Lahore"
-              value={formData.address}
-              onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-            />
+          {/* Address, Monthly Fee & Discount */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-1">
+              <Input
+                id="address"
+                label="Residential Address"
+                placeholder="e.g. Johar Town, Lahore"
+                value={formData.address}
+                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                error={formErrors.address}
+              />
+            </div>
             <Input
               id="monthlyFee"
               type="number"
@@ -1040,6 +1112,15 @@ export default function StudentsPage() {
               value={formData.monthlyFee}
               onChange={(e) => setFormData({ ...formData, monthlyFee: e.target.value })}
               error={formErrors.monthlyFee}
+            />
+            <Input
+              id="discount"
+              type="number"
+              label="Discount (PKR)"
+              placeholder="0"
+              value={formData.discount}
+              onChange={(e) => setFormData({ ...formData, discount: e.target.value })}
+              error={formErrors.discount}
             />
           </div>
 
@@ -1053,6 +1134,82 @@ export default function StudentsPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* 5B. ONE-TIME PARENT TEMPORARY PASSWORD DIALOG */}
+      <Modal
+        isOpen={Boolean(createdParentCredentials)}
+        onClose={() => {
+          setCreatedParentCredentials(null);
+          setCopiedTempPassword(false);
+        }}
+        title="Parent Portal Temporary Password"
+      >
+        {createdParentCredentials && (
+          <div className="space-y-4 text-left">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200 flex items-start space-x-2.5">
+              <KeyRound className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <p className="leading-relaxed">
+                <strong>Shown once only:</strong> This generated temporary password is never stored in the browser and cannot be viewed again after closing this dialog. Share it securely with the parent — they will be required to change it on first login.
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/70">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Student:</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {createdParentCredentials.studentName} (Roll #{createdParentCredentials.rollNo})
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Parent Login Phone:</span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                  {createdParentCredentials.parentPhone}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-slate-500 block">Temporary Password:</span>
+                  <span className="font-mono text-sm font-bold text-primary-600 dark:text-primary-400 select-all">
+                    {createdParentCredentials.temporaryPassword}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(createdParentCredentials.temporaryPassword);
+                      setCopiedTempPassword(true);
+                      toast.success("Temporary password copied to clipboard.");
+                    } catch {
+                      toast.error("Could not copy automatically. Please copy the password manually.");
+                    }
+                  }}
+                  leftIcon={copiedTempPassword ? Check : Copy}
+                  className="text-xs shrink-0"
+                >
+                  {copiedTempPassword ? "Copied" : "Copy"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setCreatedParentCredentials(null);
+                  setCopiedTempPassword(false);
+                }}
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* 6. DELETE CONFIRMATION MODAL */}

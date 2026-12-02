@@ -134,6 +134,9 @@ describe("Parent Login & Default Password Security", () => {
       });
 
     assert.equal(createRes.status, 201);
+    const parentTempPassword = createRes.body.data?.parentTemporaryPassword;
+    assert.ok(typeof parentTempPassword === "string" && parentTempPassword.length >= 12);
+    assert.notEqual(parentTempPassword, "Demo@1234");
 
     const cleanNewPhone = newParentPhone.replace(/[^0-9]/g, "");
     const [parentRow] = await query(
@@ -148,6 +151,13 @@ describe("Parent Login & Default Password Security", () => {
 
     assert.equal(loginRes.status, 401);
     assert.equal(loginRes.body.success, false);
+
+    // Generated temporary password works and flags mustChangePassword=true
+    const tempLoginRes = await request(app)
+      .post("/api/v1/auth/parent-login")
+      .send({ phone: newParentPhone, password: parentTempPassword });
+    assert.equal(tempLoginRes.status, 200);
+    assert.equal(tempLoginRes.body.data.user.mustChangePassword, true);
   });
 
   it("invited staff/teacher gets strong temporary password and is blocked until password change", async () => {
