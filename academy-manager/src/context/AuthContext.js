@@ -40,7 +40,11 @@ export function AuthProvider({ children }) {
       setUser(null);
       setAcademy(null);
       setAccessToken(null);
-      if (!pathname.startsWith("/login") && !pathname.startsWith("/signup")) {
+      if (
+        !pathname.startsWith("/login") &&
+        !pathname.startsWith("/signup") &&
+        !pathname.startsWith("/change-password")
+      ) {
         router.push("/login");
       }
     });
@@ -104,15 +108,27 @@ export function AuthProvider({ children }) {
     if (updatedAcademy) setAcademy((prev) => ({ ...prev, ...updatedAcademy }));
   };
 
+  // Change password (used by forced first-login password change flow)
+  const changePassword = async (currentPassword, newPassword) => {
+    const res = await api.post("/auth/change-password", { currentPassword, newPassword });
+    if (res.data?.accessToken) {
+      setAccessToken(res.data.accessToken);
+    }
+    setUser((prev) => (prev ? { ...prev, mustChangePassword: false } : prev));
+    return res.data || res;
+  };
+
   const value = {
     user,
     academy,
     loading,
     isAuthenticated: !!user,
+    mustChangePassword: Boolean(user?.mustChangePassword),
     login,
     parentLogin,
     signup,
     logout,
+    changePassword,
     updateUserData,
     refetchUser: bootstrapAuth,
   };

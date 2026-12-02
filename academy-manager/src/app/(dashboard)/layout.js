@@ -55,11 +55,13 @@ export default function DashboardLayout({ children }) {
   // Mobile drawer open state
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
-  // Authentication & Role Check
+  // Authentication, Password Change & Role Check
   useEffect(() => {
     if (!loading) {
       if (!user) {
         router.replace("/login");
+      } else if (user.mustChangePassword) {
+        router.replace("/change-password");
       } else if (user.role === "parent") {
         router.replace("/parent");
       } else if (isAccessForbidden) {
@@ -70,7 +72,7 @@ export default function DashboardLayout({ children }) {
   }, [user, loading, router, isAccessForbidden, showError]);
 
   // Loading Skeleton while checking authentication session
-  if (loading || !user || user.role === "parent" || isAccessForbidden) {
+  if (loading || !user || user.mustChangePassword || user.role === "parent" || isAccessForbidden) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-[#0B1020] flex items-center justify-center p-6">
         <div className="w-full max-w-4xl space-y-6 animate-pulse">

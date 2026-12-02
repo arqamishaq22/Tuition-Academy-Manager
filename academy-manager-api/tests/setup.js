@@ -76,17 +76,17 @@ export async function resetDatabase(targetDb = process.env.DB_NAME || TEST_DB) {
 /**
  * Creates a JWT token for test requests
  */
-export function createTestToken(user, secret = "antigravity_jwt_access_secret_key_32_chars_min") {
+export function createTestToken(user, secret = process.env.JWT_ACCESS_SECRET) {
   const userId = user.id || user.userId || user.sub;
-  return jwt.sign(
-    {
-      sub: userId,
-      userId: userId,
-      academyId: user.academy_id || user.academyId,
-      role: user.role,
-      email: user.email,
-    },
-    process.env.JWT_ACCESS_SECRET || secret,
-    { expiresIn: "1h" }
-  );
+  const payload = {
+    sub: userId,
+    userId: userId,
+    academyId: user.academy_id || user.academyId,
+    role: user.role,
+    email: user.email,
+  };
+  if (user.mustChangePassword !== undefined || user.must_change_password !== undefined) {
+    payload.mustChangePassword = Boolean(user.mustChangePassword ?? user.must_change_password);
+  }
+  return jwt.sign(payload, secret, { expiresIn: "1h" });
 }

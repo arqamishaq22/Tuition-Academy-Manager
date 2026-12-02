@@ -20,10 +20,12 @@ function hashToken(token) {
  * Refresh Token: 7 days, payload { sub: userId, academyId, role, jti }
  */
 function createTokens(user) {
+  const mustChangePassword = Boolean(user.must_change_password ?? user.mustChangePassword);
   const accessPayload = {
     sub: user.id,
     academyId: user.academy_id,
     role: user.role,
+    mustChangePassword,
   };
 
   const accessToken = jwt.sign(accessPayload, env.JWT_ACCESS_SECRET, {
@@ -35,6 +37,7 @@ function createTokens(user) {
     sub: user.id,
     academyId: user.academy_id,
     role: user.role,
+    mustChangePassword,
     jti: refreshJti,
   };
 
@@ -154,7 +157,7 @@ export async function signup(data, userAgent = null, ip = null) {
     }
 
     // 6. Generate Tokens
-    const user = { id: userId, academy_id: academyId, role: "owner" };
+    const user = { id: userId, academy_id: academyId, role: "owner", must_change_password: false };
     const { accessToken, refreshToken } = createTokens(user);
 
     // 7. Store Refresh Token Hash
@@ -179,6 +182,7 @@ export async function signup(data, userAgent = null, ip = null) {
         email: data.email,
         phone: data.phone,
         role: "owner",
+        mustChangePassword: false,
       },
       academy: {
         id: academyId,
@@ -308,6 +312,7 @@ export async function login(email, password, userAgent = null, ip = null) {
       email: user.email,
       phone: user.phone,
       role: user.role,
+      mustChangePassword: Boolean(user.must_change_password),
       avatarUrl: user.avatar_url,
       lastLoginAt: new Date().toISOString(),
     },
@@ -438,6 +443,7 @@ export async function parentLogin(phone, password, userAgent = null, ip = null) 
       email: user.email,
       phone: user.phone,
       role: "parent",
+      mustChangePassword: Boolean(user.must_change_password),
       avatarUrl: user.avatar_url,
     },
     academy: {
@@ -482,7 +488,7 @@ export async function refresh(oldRefreshToken, userAgent = null, ip = null) {
 
   // Load user
   const users = await query(
-    `SELECT id, academy_id, role, is_active FROM users WHERE id = :userId AND deleted_at IS NULL LIMIT 1`,
+    `SELECT id, academy_id, role, is_active, must_change_password FROM users WHERE id = :userId AND deleted_at IS NULL LIMIT 1`,
     { userId: tokenRecord.user_id }
   );
 
@@ -568,7 +574,7 @@ export async function logoutAll(userId, academyId) {
 // ============================================================================
 export async function getMe(userId, academyId) {
   const users = await query(
-    `SELECT u.id, u.academy_id, u.name, u.email, u.phone, u.role, u.avatar_url, u.last_login_at, u.created_at,
+    `SELECT u.id, u.academy_id, u.name, u.email, u.phone, u.role, u.must_change_password, u.avatar_url, u.last_login_at, u.created_at,
             a.name AS academy_name, a.slug AS academy_slug, a.city AS academy_city, a.phone AS academy_phone,
             a.email AS academy_email, a.logo_url AS academy_logo_url, a.plan AS academy_plan,
             a.fee_due_day AS academy_fee_due_day, a.late_fee_enabled AS academy_late_fee_enabled,
@@ -592,6 +598,7 @@ export async function getMe(userId, academyId) {
       email: row.email,
       phone: row.phone,
       role: row.role,
+      mustChangePassword: Boolean(row.must_change_password),
       avatarUrl: row.avatar_url,
       lastLoginAt: row.last_login_at,
       createdAt: row.created_at,
@@ -642,9 +649,16 @@ export async function updateProfile(userId, academyId, data) {
 // ============================================================================
 // 7. CHANGE PASSWORD
 // ============================================================================
-export async function changePassword(userId, academyId, currentPassword, newPassword) {
+export async function changePassword(
+  userId,
+  academyId,
+  currentPassword,
+  newPassword,
+  userAgent = null,
+  ip = null
+) {
   const users = await query(
-    `SELECT password_hash FROM users WHERE id = :userId AND academy_id = :academyId AND deleted_at IS NULL LIMIT 1`,
+    `SELECT id, academy_id, role, password_hash FROM users WHERE id = :userId AND academy_id = :academyId AND deleted_at IS NULL LIMIT 1`,
     { userId, academyId }
   );
 
@@ -652,22 +666,32 @@ export async function changePassword(userId, academyId, currentPassword, newPass
     throw ApiError.notFound("User not found.");
   }
 
-  const isMatch = await bcrypt.compare(currentPassword, users[0].password_hash);
+  const user = users[0];
+  const isMatch = await bcrypt.compare(currentPassword, user.password_hash);
   if (!isMatch) {
     throw ApiError.badRequest("Current password does not match.");
   }
 
   const newHash = await bcrypt.hash(newPassword, 12);
   await query(
-    `UPDATE users SET password_hash = :newHash WHERE id = :userId AND academy_id = :academyId`,
+    `UPDATE users SET password_hash = :newHash, must_change_password = FALSE WHERE id = :userId AND academy_id = :academyId`,
     { newHash, userId, academyId }
   );
 
-  // Revoke all other refresh tokens
+  // Revoke all existing refresh tokens
   await query(
     `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = :userId AND revoked_at IS NULL`,
     { userId }
   );
+
+  // Issue fresh tokens reflecting mustChangePassword = false
+  const { accessToken, refreshToken } = createTokens({
+    id: user.id,
+    academy_id: user.academy_id,
+    role: user.role,
+    must_change_password: false,
+  });
+  await saveRefreshToken(query, userId, refreshToken, userAgent, ip);
 
   await query(
     `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
@@ -679,7 +703,12 @@ export async function changePassword(userId, academyId, currentPassword, newPass
     }
   );
 
-  return { message: "Password changed successfully. All other active sessions have been revoked." };
+  return {
+    message: "Password changed successfully. All other active sessions have been revoked.",
+    accessToken,
+    refreshToken,
+    mustChangePassword: false,
+  };
 }
 
 // ============================================================================
@@ -744,10 +773,11 @@ export async function resetPassword(token, email, newPassword) {
   const user = users[0];
   const newHash = await bcrypt.hash(newPassword, 12);
 
-  // Update password, clear reset token, reset lockout
+  // Update password, clear reset token & must_change_password, reset lockout
   await query(
     `UPDATE users 
      SET password_hash = :newHash, 
+         must_change_password = FALSE,
          reset_password_token_hash = NULL, 
          reset_password_expires_at = NULL,
          failed_login_count = 0,

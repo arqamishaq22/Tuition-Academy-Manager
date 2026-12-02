@@ -460,7 +460,7 @@ async function runTests() {
       }),
     });
     const inviteData = await inviteRes.json();
-    console.log(`    POST /settings/team/invite: status ${inviteRes.status} (expected 201), InvitedUser ID=${inviteData.data.user.id}, TempPass="${inviteData.data.temporaryPassword}"`);
+    console.log(`    POST /settings/team/invite: status ${inviteRes.status} (expected 201), InvitedUser ID=${inviteData.data.user.id}`);
     if (inviteRes.status !== 201) throw new Error("Failed to invite team member");
     const invitedUserId = inviteData.data.user.id;
 

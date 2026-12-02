@@ -13,7 +13,7 @@ import env from "./config/env.js";
 import routes from "./routes/index.js";
 import notFound from "./middleware/notFound.js";
 import errorHandler from "./middleware/errorHandler.js";
-import { globalRateLimiter } from "./middleware/rateLimiters.js";
+import { createGlobalRateLimiter } from "./middleware/rateLimiters.js";
 import logger from "./utils/logger.js";
 
 // Initialize Express application
@@ -73,9 +73,10 @@ app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(cookieParser());
 
 /**
- * 7. Global Rate Limiter
+ * 7. Global Rate Limiter (sensible dashboard ceiling, while auth routes keep strict limits)
  */
-app.use(globalRateLimiter);
+const globalRateMax = Math.max(env.RATE_LIMIT_GLOBAL_MAX || 1500, 1000);
+app.use(createGlobalRateLimiter(globalRateMax));
 
 /**
  * 7.5. Serve Static Uploads (Student Photos, Slips, Logos) with Safe Headers

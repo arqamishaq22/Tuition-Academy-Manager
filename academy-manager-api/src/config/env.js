@@ -30,13 +30,11 @@ const envSchema = z.object({
   DB_PASSWORD: z.string().default(""),
   DB_NAME: z.string().default("academy_manager"),
   JWT_ACCESS_SECRET: z
-    .string()
-    .min(10, "JWT_ACCESS_SECRET must be at least 10 characters long")
-    .default("default_dev_access_secret_for_academy_manager_saas_2026"),
+    .string({ required_error: "JWT_ACCESS_SECRET is required" })
+    .min(32, "JWT_ACCESS_SECRET must be at least 32 characters long"),
   JWT_REFRESH_SECRET: z
-    .string()
-    .min(10, "JWT_REFRESH_SECRET must be at least 10 characters long")
-    .default("default_dev_refresh_secret_for_academy_manager_saas_2026"),
+    .string({ required_error: "JWT_REFRESH_SECRET is required" })
+    .min(32, "JWT_REFRESH_SECRET must be at least 32 characters long"),
   JWT_ACCESS_EXPIRES: z.string().default("15m"),
   JWT_REFRESH_EXPIRES: z.string().default("7d"),
   CLIENT_URL: z.string().default("http://localhost:3000"),
@@ -49,7 +47,7 @@ const envSchema = z.object({
     .string()
     .default("false")
     .transform((val) => val === "true"),
-  RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().positive().default(300),
+  RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().positive().default(1500),
 });
 
 // Parse and validate current process.env

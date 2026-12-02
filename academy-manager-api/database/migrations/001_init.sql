@@ -83,6 +83,7 @@ CREATE TABLE users (
   role ENUM('owner', 'teacher', 'staff', 'parent') NOT NULL DEFAULT 'owner',
   avatar_url VARCHAR(255) NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
   failed_login_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
   locked_until DATETIME NULL,
   reset_password_token_hash VARCHAR(255) NULL,

@@ -13,13 +13,15 @@ export default function ParentLayout({ children }) {
     if (!loading) {
       if (!user) {
         router.replace("/login");
+      } else if (user.mustChangePassword) {
+        router.replace("/change-password");
       } else if (user.role !== "parent") {
         router.replace("/dashboard");
       }
     }
   }, [user, loading, router]);
 
-  if (loading || !user || user.role !== "parent") {
+  if (loading || !user || user.mustChangePassword || user.role !== "parent") {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-[#0B1020] flex items-center justify-center p-6">
         <div className="w-full max-w-md space-y-4 animate-pulse">

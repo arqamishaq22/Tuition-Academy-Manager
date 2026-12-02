@@ -1,10 +1,42 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { query, withTransaction } from "../config/db.js";
 import env from "../config/env.js";
 import ApiError from "../utils/ApiError.js";
 import { normalizePakistaniPhone, formatPakistaniPhone } from "../utils/phone.js";
 import logger from "../utils/logger.js";
 import storageService from "./storage.js";
+
+/**
+ * Generates a cryptographically random temporary password (>= 12 chars)
+ * containing uppercase, lowercase, numeric, and symbol characters.
+ */
+function generateStrongTemporaryPassword(length = 16) {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$%^&*";
+  const all = upper + lower + digits + symbols;
+
+  const chars = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+    symbols[crypto.randomInt(symbols.length)],
+  ];
+
+  const targetLength = Math.max(length, 12);
+  while (chars.length < targetLength) {
+    chars.push(all[crypto.randomInt(all.length)]);
+  }
+
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+
+  return chars.join("");
+}
 
 const PLAN_LIMITS = {
   free_pilot: 50,
@@ -297,14 +329,14 @@ export async function inviteTeamMember(academyId, data, currentUserId) {
       throw ApiError.conflict("A user with this email address already exists in your academy.");
     }
 
-    // 2. Generate temporary password
-    const tempPassword = `Staff@${Math.floor(1000 + Math.random() * 9000)}`;
+    // 2. Generate cryptographically strong temporary password (never logged)
+    const tempPassword = generateStrongTemporaryPassword(16);
     const passwordHash = await bcrypt.hash(tempPassword, 12);
 
-    // 3. Create User
+    // 3. Create User with must_change_password enforced on first login
     const [userRes] = await conn.query(
-      `INSERT INTO users (academy_id, name, email, phone, password_hash, role, is_active)
-       VALUES (:academyId, :name, :email, :phone, :passwordHash, :role, TRUE)`,
+      `INSERT INTO users (academy_id, name, email, phone, password_hash, role, is_active, must_change_password)
+       VALUES (:academyId, :name, :email, :phone, :passwordHash, :role, TRUE, TRUE)`,
       {
         academyId,
         name: name.trim(),
@@ -363,6 +395,7 @@ export async function inviteTeamMember(academyId, data, currentUserId) {
         email: email.trim().toLowerCase(),
         phone: formatPakistaniPhone(normalizedPhone),
         role,
+        mustChangePassword: true,
         teacherId,
       },
       temporaryPassword: tempPassword,

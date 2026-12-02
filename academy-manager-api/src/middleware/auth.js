@@ -1,14 +1,23 @@
 import jwt from "jsonwebtoken";
 import env from "../config/env.js";
+import { query } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
+
+const MUST_CHANGE_PASSWORD_EXEMPT_PATHS = new Set([
+  "/api/v1/auth/me",
+  "/api/v1/auth/change-password",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/logout-all",
+]);
 
 /**
  * Authentication middleware that verifies the incoming Access Token (JWT).
  * Inspects the HTTP Authorization header (Bearer scheme) and fallback cookie.
- * Attaches decoded user credentials ({ id, sub, academyId, role }) to req.user.
+ * Attaches decoded user credentials ({ id, sub, academyId, role, mustChangePassword }) to req.user.
+ * Blocks routes outside the auth password-change allowlist when must_change_password is true.
  * Returns HTTP 401 with code 'TOKEN_EXPIRED' when the access token has expired.
  */
-export function authenticate(req, res, next) {
+export async function authenticate(req, res, next) {
   try {
     let token = null;
 
@@ -35,7 +44,29 @@ export function authenticate(req, res, next) {
       sub: decoded.sub,
       academyId: decoded.academyId,
       role: decoded.role,
+      mustChangePassword: Boolean(decoded.mustChangePassword),
     };
+
+    if (req.user.mustChangePassword) {
+      const requestPath = (req.originalUrl || req.url || "").split("?")[0].replace(/\/+$/, "");
+      if (!MUST_CHANGE_PASSWORD_EXEMPT_PATHS.has(requestPath)) {
+        const rows = await query(
+          "SELECT must_change_password FROM users WHERE id = :userId AND deleted_at IS NULL LIMIT 1",
+          { userId: req.user.id }
+        );
+        if (!rows || rows.length === 0) {
+          throw ApiError.unauthorized("User account not found.");
+        }
+        if (Boolean(rows[0].must_change_password)) {
+          throw ApiError.forbidden(
+            "You must change your temporary password before accessing other resources.",
+            [],
+            "MUST_CHANGE_PASSWORD"
+          );
+        }
+        req.user.mustChangePassword = false;
+      }
+    }
 
     next();
   } catch (error) {

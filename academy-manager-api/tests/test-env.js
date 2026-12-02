@@ -14,3 +14,11 @@ dotenv.config({ path: path.join(rootDir, ".env") });
 process.env.NODE_ENV = "test";
 process.env.DB_NAME = "academy_manager_test";
 
+// Provide test-only JWT secrets (>= 32 chars) if not supplied by environment or .env.test
+if (!process.env.JWT_ACCESS_SECRET || process.env.JWT_ACCESS_SECRET.length < 32) {
+  process.env.JWT_ACCESS_SECRET = "test_only_jwt_access_secret_key_at_least_32_chars_long";
+}
+if (!process.env.JWT_REFRESH_SECRET || process.env.JWT_REFRESH_SECRET.length < 32) {
+  process.env.JWT_REFRESH_SECRET = "test_only_jwt_refresh_secret_key_at_least_32_chars_long";
+}
+

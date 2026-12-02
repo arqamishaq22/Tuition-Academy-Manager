@@ -119,13 +119,22 @@ export const updateProfile = asyncHandler(async (req, res) => {
 
 export const changePassword = asyncHandler(async (req, res) => {
   const { currentPassword, newPassword } = req.body;
+  const userAgent = req.headers["user-agent"] || null;
+  const ip = req.ip || req.connection.remoteAddress || null;
   const result = await authService.changePassword(
     req.user.id,
     req.user.academyId,
     currentPassword,
-    newPassword
+    newPassword,
+    userAgent,
+    ip
   );
-  return sendSuccess(res, result);
+  setRefreshCookie(res, result.refreshToken);
+  return sendSuccess(res, {
+    message: result.message,
+    accessToken: result.accessToken,
+    mustChangePassword: result.mustChangePassword,
+  });
 });
 
 export const forgotPassword = asyncHandler(async (req, res) => {

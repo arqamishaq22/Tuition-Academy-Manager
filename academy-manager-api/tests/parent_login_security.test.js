@@ -120,7 +120,7 @@ describe("Parent Login & Default Password Security", () => {
     assert.ok(res.body.data.accessToken);
   });
 
-  it("POST /api/v1/students does not assign Demo@1234 default password to created parent", async () => {
+  it("POST /api/v1/students creates parent with must_change_password=1 and rejects Demo@1234", async () => {
     const newParentPhone = "0301-8889999";
     const createRes = await request(app)
       .post("/api/v1/students")
@@ -135,12 +135,111 @@ describe("Parent Login & Default Password Security", () => {
 
     assert.equal(createRes.status, 201);
 
+    const cleanNewPhone = newParentPhone.replace(/[^0-9]/g, "");
+    const [parentRow] = await query(
+      "SELECT must_change_password FROM users WHERE (phone = :phone OR REPLACE(REPLACE(phone, '-', ''), ' ', '') = :cleanPhone) AND role = 'parent' LIMIT 1",
+      { phone: newParentPhone, cleanPhone: cleanNewPhone }
+    );
+    assert.equal(Boolean(parentRow?.must_change_password), true);
+
     const loginRes = await request(app)
       .post("/api/v1/auth/parent-login")
       .send({ phone: newParentPhone, password: "Demo@1234" });
 
     assert.equal(loginRes.status, 401);
     assert.equal(loginRes.body.success, false);
+  });
+
+  it("invited staff/teacher gets strong temporary password and is blocked until password change", async () => {
+    const inviteEmail = "invited.staff@sec.test";
+    const inviteRes = await request(app)
+      .post("/api/v1/settings/team/invite")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({
+        name: "Invited Staff",
+        email: inviteEmail,
+        phone: "0303-1122334",
+        role: "staff",
+      });
+
+    assert.equal(inviteRes.status, 201);
+    const tempPassword = inviteRes.body.data.temporaryPassword;
+    assert.ok(typeof tempPassword === "string" && tempPassword.length >= 12);
+    assert.ok(!/^Staff@\d{4}$/.test(tempPassword));
+
+    const loginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: inviteEmail, password: tempPassword });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.data.user.mustChangePassword, true);
+
+    const tempToken = loginRes.body.data.accessToken;
+
+    const blockedRes = await request(app)
+      .get("/api/v1/students")
+      .set("Authorization", `Bearer ${tempToken}`);
+    assert.equal(blockedRes.status, 403);
+    assert.equal(blockedRes.body.code, "MUST_CHANGE_PASSWORD");
+
+    const meRes = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${tempToken}`);
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.body.data.user.mustChangePassword, true);
+
+    const changeRes = await request(app)
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${tempToken}`)
+      .send({
+        currentPassword: tempPassword,
+        newPassword: "StaffUpdatedPass123",
+      });
+    assert.equal(changeRes.status, 200);
+    assert.equal(changeRes.body.data.mustChangePassword, false);
+
+    const allowedRes = await request(app)
+      .get("/api/v1/students")
+      .set("Authorization", `Bearer ${changeRes.body.data.accessToken}`);
+    assert.equal(allowedRes.status, 200);
+  });
+
+  it("parent account with must_change_password=1 is blocked on /parent/children until password change", async () => {
+    const tempParentPhone = "0304-6677889";
+    const tempParentPass = "ParentTemp99!";
+    const hash = await bcrypt.hash(tempParentPass, 10);
+    await pool.query(
+      "INSERT INTO users (academy_id, name, email, phone, password_hash, role, is_active, must_change_password) VALUES (?, 'Temp Parent', 'tempparent@sec.test', ?, ?, 'parent', TRUE, TRUE)",
+      [academyId, tempParentPhone, hash]
+    );
+
+    const loginRes = await request(app)
+      .post("/api/v1/auth/parent-login")
+      .send({ phone: tempParentPhone, password: tempParentPass });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.data.user.mustChangePassword, true);
+
+    const tempToken = loginRes.body.data.accessToken;
+
+    const blockedParent = await request(app)
+      .get("/api/v1/parent/children")
+      .set("Authorization", `Bearer ${tempToken}`);
+    assert.equal(blockedParent.status, 403);
+    assert.equal(blockedParent.body.code, "MUST_CHANGE_PASSWORD");
+
+    const changeRes = await request(app)
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${tempToken}`)
+      .send({
+        currentPassword: tempParentPass,
+        newPassword: "ParentNewPass123",
+      });
+    assert.equal(changeRes.status, 200);
+    assert.equal(changeRes.body.data.mustChangePassword, false);
+
+    const allowedParent = await request(app)
+      .get("/api/v1/parent/children")
+      .set("Authorization", `Bearer ${changeRes.body.data.accessToken}`);
+    assert.equal(allowedParent.status, 200);
   });
 
   it("POST /api/v1/teachers rejects createAccount without password (no Teacher@1234 default)", async () => {

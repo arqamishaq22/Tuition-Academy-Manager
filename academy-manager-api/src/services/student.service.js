@@ -25,15 +25,16 @@ async function ensureParentAccount(conn, { academyId, parentPhone, fatherName, s
   if (existingParents && existingParents.length > 0) {
     parentUserId = existingParents[0].id;
   } else {
+    const isTemporaryPassword = !parentPassword;
     const tempPassword = parentPassword || crypto.randomBytes(16).toString("hex");
     const passwordHash = await bcrypt.hash(tempPassword, 10);
     const parentEmail = `parent.${cleanPhone || Date.now()}.${Date.now()}${emailSuffix}@academy${academyId}.local`;
 
     const [parentUserResult] = await conn.query(
       `INSERT INTO users (
-         academy_id, name, email, phone, password_hash, role, is_active
+         academy_id, name, email, phone, password_hash, role, is_active, must_change_password
        ) VALUES (
-         :academyId, :name, :email, :phone, :passwordHash, 'parent', TRUE
+         :academyId, :name, :email, :phone, :passwordHash, 'parent', TRUE, :mustChangePassword
        )`,
       {
         academyId,
@@ -41,6 +42,7 @@ async function ensureParentAccount(conn, { academyId, parentPhone, fatherName, s
         email: parentEmail,
         phone: parentPhone,
         passwordHash,
+        mustChangePassword: isTemporaryPassword,
       }
     );
     parentUserId = parentUserResult.insertId;

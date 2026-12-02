@@ -7,6 +7,7 @@ import bcrypt from "bcryptjs";
 import app from "../src/app.js";
 import { pool, query } from "../src/config/db.js";
 import { resetDatabase, createTestToken } from "./setup.js";
+import { getCurrentYearMonthKarachi } from "../src/utils/fee.js";
 
 describe("Tuition Academy Manager - Automated Test Suite", () => {
   before(async () => {
@@ -398,6 +399,10 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
   // ==========================================================================
   describe("4. Fee Management Lifecycle & Concurrency", () => {
     let acadId, ownerToken, studentId, classId;
+    // Always use next month in Asia/Karachi so the due date (day 28) is strictly in the future on any run date
+    const currentKarachi = getCurrentYearMonthKarachi();
+    const feeMonth = currentKarachi.month === 12 ? 1 : currentKarachi.month + 1;
+    const feeYear = currentKarachi.month === 12 ? currentKarachi.year + 1 : currentKarachi.year;
 
     before(async () => {
       const [acad] = await pool.query(
@@ -418,7 +423,7 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
       classId = cls.insertId;
 
       const [std] = await pool.query(
-        "INSERT INTO students (academy_id, class_id, roll_no, name, father_name, parent_phone, monthly_fee, admission_date, status) VALUES (?, ?, 'F-01', 'Danish Fee', 'Rashid', '03004444444', 5000, '2026-01-01', 'active')",
+        "INSERT INTO students (academy_id, class_id, roll_no, name, father_name, parent_phone, monthly_fee, admission_date, status) VALUES (?, ?, 'F-01', 'Danish Fee', 'Rashid', '03004444444', 5000, CURDATE(), 'active')",
         [acadId, classId]
       );
       studentId = std.insertId;
@@ -429,7 +434,7 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
       const res1 = await request(app)
         .post("/api/v1/fees/generate")
         .set("Authorization", `Bearer ${ownerToken}`)
-        .send({ month: 11, year: 2026 });
+        .send({ month: feeMonth, year: feeYear });
 
       assert.equal(res1.status, 201);
       assert.ok(res1.body.data.created >= 1);
@@ -438,7 +443,7 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
       const res2 = await request(app)
         .post("/api/v1/fees/generate")
         .set("Authorization", `Bearer ${ownerToken}`)
-        .send({ month: 11, year: 2026 });
+        .send({ month: feeMonth, year: feeYear });
 
       assert.equal(res2.status, 201);
       assert.equal(res2.body.data.created, 0, "Second generation must produce 0 new invoices");
@@ -446,8 +451,8 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
 
     it("Partial Payment then Full Payment - status transitions pending -> partial -> paid", async () => {
       const feeRows = await query(
-        "SELECT id FROM fees WHERE student_id = :studentId AND month = 11 AND year = 2026",
-        { studentId }
+        "SELECT id FROM fees WHERE student_id = :studentId AND month = :feeMonth AND year = :feeYear",
+        { studentId, feeMonth, feeYear }
       );
       const feeId = feeRows[0].id;
 
@@ -474,8 +479,8 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
 
     it("Overpayment rejection - paying more than balance returns 400", async () => {
       const feeRows = await query(
-        "SELECT id FROM fees WHERE student_id = :studentId AND month = 11 AND year = 2026",
-        { studentId }
+        "SELECT id FROM fees WHERE student_id = :studentId AND month = :feeMonth AND year = :feeYear",
+        { studentId, feeMonth, feeYear }
       );
       const feeId = feeRows[0].id;
 
@@ -502,7 +507,7 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
 
       assert.equal(revRes.status, 200);
       assert.equal(revRes.body.success, true);
-      assert.ok(["partial", "overdue"].includes(revRes.body.data.updatedFee.status));
+      assert.equal(revRes.body.data.updatedFee.status, "partial");
       assert.equal(revRes.body.data.updatedFee.balance, 3000);
     });
 
@@ -512,8 +517,8 @@ describe("Tuition Academy Manager - Automated Test Suite", () => {
       // Total would be 5,000, which exceeds 3,000.
       // Exactly ONE request must succeed (leaving 500), and the second must be rejected (exceeds balance).
       const feeRows = await query(
-        "SELECT id FROM fees WHERE student_id = :studentId AND month = 11 AND year = 2026",
-        { studentId }
+        "SELECT id FROM fees WHERE student_id = :studentId AND month = :feeMonth AND year = :feeYear",
+        { studentId, feeMonth, feeYear }
       );
       const feeId = feeRows[0].id;
 

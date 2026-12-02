@@ -117,7 +117,9 @@ export default function LoginPage() {
         });
 
         setTimeout(() => {
-          if (res.user.role === "parent") {
+          if (res.user.mustChangePassword) {
+            router.push("/change-password");
+          } else if (res.user.role === "parent") {
             router.push("/parent");
           } else {
             router.push("/dashboard");
@@ -155,7 +157,11 @@ export default function LoginPage() {
         });
 
         setTimeout(() => {
-          router.push("/parent");
+          if (res.user?.mustChangePassword) {
+            router.push("/change-password");
+          } else {
+            router.push("/parent");
+          }
         }, 600);
       } catch (err) {
         setIsLoading(false);
