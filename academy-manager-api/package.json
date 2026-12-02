@@ -9,7 +9,7 @@
     "start": "node src/server.js",
     "migrate": "node scripts/migrate.js",
     "backup": "node scripts/backup.js",
-    "test": "node --test tests/automated.test.js",
+    "test": "node --test --test-concurrency=1 tests/automated.test.js tests/exam_parent_rbac.test.js tests/parent_login_unit.test.js tests/parent_login_security.test.js",
     "test:auth": "node tests/auth.test.js",
     "test:modules": "node tests/modules.test.js",
     "test:attendance": "node tests/attendance.test.js",

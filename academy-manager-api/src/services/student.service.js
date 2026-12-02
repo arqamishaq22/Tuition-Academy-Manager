@@ -1,8 +1,60 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { query, withTransaction } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import { clearDashboardCache } from "../utils/cache.js";
 import { normalizePakistaniPhone } from "../utils/phone.js";
+
+/**
+ * Finds an existing parent user by phone or creates one with a secure random password,
+ * then links the parent user to the newly created student.
+ */
+async function ensureParentAccount(conn, { academyId, parentPhone, fatherName, studentId, emailSuffix = "", parentPassword = null }) {
+  const cleanPhone = parentPhone.replace(/[^0-9]/g, "");
+  const [existingParents] = await conn.query(
+    `SELECT id FROM users 
+     WHERE academy_id = :academyId 
+       AND (phone = :parentPhone OR REPLACE(REPLACE(phone, '-', ''), ' ', '') = :cleanPhone) 
+       AND role = 'parent' 
+       AND deleted_at IS NULL 
+     LIMIT 1`,
+    { academyId, parentPhone, cleanPhone }
+  );
+
+  let parentUserId = null;
+  if (existingParents && existingParents.length > 0) {
+    parentUserId = existingParents[0].id;
+  } else {
+    const tempPassword = parentPassword || crypto.randomBytes(16).toString("hex");
+    const passwordHash = await bcrypt.hash(tempPassword, 10);
+    const parentEmail = `parent.${cleanPhone || Date.now()}.${Date.now()}${emailSuffix}@academy${academyId}.local`;
+
+    const [parentUserResult] = await conn.query(
+      `INSERT INTO users (
+         academy_id, name, email, phone, password_hash, role, is_active
+       ) VALUES (
+         :academyId, :name, :email, :phone, :passwordHash, 'parent', TRUE
+       )`,
+      {
+        academyId,
+        name: `${fatherName} (Parent)`,
+        email: parentEmail,
+        phone: parentPhone,
+        passwordHash,
+      }
+    );
+    parentUserId = parentUserResult.insertId;
+  }
+
+  await conn.query(
+    `INSERT INTO parent_students (parent_user_id, student_id)
+     VALUES (:parentUserId, :studentId)
+     ON DUPLICATE KEY UPDATE student_id = student_id`,
+    { parentUserId, studentId }
+  );
+
+  return parentUserId;
+}
 
 /**
  * Helper to get assigned class IDs for a teacher.
@@ -490,50 +542,13 @@ export async function createStudent(academyId, data, currentUserId = null) {
     const studentId = studentResult.insertId;
 
     // 6. Automatically create or link Parent User Account
-    let parentUserId = null;
-    const cleanPhone = parentPhone.replace(/[^0-9]/g, "");
-    const [existingParents] = await conn.query(
-      `SELECT id FROM users 
-       WHERE academy_id = :academyId 
-         AND (phone = :parentPhone OR REPLACE(REPLACE(phone, '-', ''), ' ', '') = :cleanPhone) 
-         AND role = 'parent' 
-         AND deleted_at IS NULL 
-       LIMIT 1`,
-      { academyId, parentPhone, cleanPhone }
-    );
-
-    if (existingParents && existingParents.length > 0) {
-      parentUserId = existingParents[0].id;
-    } else {
-      // Create new parent user with default password
-      const tempPassword = "Demo@1234";
-      const passwordHash = await bcrypt.hash(tempPassword, 10);
-      const parentEmail = `parent.${cleanPhone || Date.now()}.${Date.now()}@academy${academyId}.local`;
-
-      const [parentUserResult] = await conn.query(
-        `INSERT INTO users (
-           academy_id, name, email, phone, password_hash, role, is_active
-         ) VALUES (
-           :academyId, :name, :email, :phone, :passwordHash, 'parent', TRUE
-         )`,
-        {
-          academyId,
-          name: `${data.fatherName} (Parent)`,
-          email: parentEmail,
-          phone: parentPhone,
-          passwordHash,
-        }
-      );
-      parentUserId = parentUserResult.insertId;
-    }
-
-    // Link parent and student
-    await conn.query(
-      `INSERT INTO parent_students (parent_user_id, student_id)
-       VALUES (:parentUserId, :studentId)
-       ON DUPLICATE KEY UPDATE student_id = student_id`,
-      { parentUserId, studentId }
-    );
+    const parentUserId = await ensureParentAccount(conn, {
+      academyId,
+      parentPhone,
+      fatherName: data.fatherName,
+      studentId,
+      parentPassword: data.parentPassword || null,
+    });
 
     // 7. Audit Log
     await conn.query(
@@ -828,48 +843,13 @@ export async function bulkImportStudents(academyId, csvBuffer, currentUserId = n
         const newStudentId = insertResult.insertId;
 
         // Create or reuse Parent User Account and link to student
-        const cleanParentPhone = parentPhone.replace(/[^0-9]/g, "");
-        const [existingParents] = await conn.query(
-          `SELECT id FROM users 
-           WHERE academy_id = :academyId 
-             AND (phone = :parentPhone OR REPLACE(REPLACE(phone, '-', ''), ' ', '') = :cleanParentPhone) 
-             AND role = 'parent' 
-             AND deleted_at IS NULL 
-           LIMIT 1`,
-          { academyId, parentPhone, cleanParentPhone }
-        );
-
-        let parentUserId = null;
-        if (existingParents && existingParents.length > 0) {
-          parentUserId = existingParents[0].id;
-        } else {
-          const tempPassword = "Demo@1234";
-          const passwordHash = await bcrypt.hash(tempPassword, 10);
-          const parentEmail = `parent.${cleanParentPhone || Date.now()}.${Date.now()}_${rowNumber}@academy${academyId}.local`;
-
-          const [parentUserResult] = await conn.query(
-            `INSERT INTO users (
-               academy_id, name, email, phone, password_hash, role, is_active
-             ) VALUES (
-               :academyId, :name, :email, :phone, :passwordHash, 'parent', TRUE
-             )`,
-            {
-              academyId,
-              name: `${fatherName} (Parent)`,
-              email: parentEmail,
-              phone: parentPhone,
-              passwordHash,
-            }
-          );
-          parentUserId = parentUserResult.insertId;
-        }
-
-        await conn.query(
-          `INSERT INTO parent_students (parent_user_id, student_id)
-           VALUES (:parentUserId, :studentId)
-           ON DUPLICATE KEY UPDATE student_id = student_id`,
-          { parentUserId, studentId: newStudentId }
-        );
+        await ensureParentAccount(conn, {
+          academyId,
+          parentPhone,
+          fatherName,
+          studentId: newStudentId,
+          emailSuffix: `_${rowNumber}`,
+        });
 
         report.inserted++;
       } catch (err) {

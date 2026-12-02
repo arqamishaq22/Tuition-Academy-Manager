@@ -153,8 +153,13 @@ export async function createTeacher(academyId, data, currentUserId = null) {
         throw ApiError.conflict("A user account with this email already exists in this academy.");
       }
 
-      const rawPassword = data.password || "Teacher@1234";
-      const passwordHash = await bcrypt.hash(rawPassword, 12);
+      if (!data.password || data.password.length < 8) {
+        throw ApiError.badRequest(
+          "A password of at least 8 characters is required when creating a teacher login account."
+        );
+      }
+
+      const passwordHash = await bcrypt.hash(data.password, 12);
 
       const [userResult] = await conn.query(
         `INSERT INTO users (

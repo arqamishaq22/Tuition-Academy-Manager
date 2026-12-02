@@ -155,6 +155,29 @@ async function runTests() {
     // Test 6: POST /parent-login
     // -------------------------------------------------------------
     console.log("\n[6] Testing POST /parent-login (phone: 0300-1110001)...");
+    const parentMissingPassRes = await fetch(`${baseUrl}/parent-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: "0300-1110001",
+      }),
+    });
+    if (parentMissingPassRes.status !== 422) {
+      throw new Error(`Parent login without password should fail with 422, got ${parentMissingPassRes.status}`);
+    }
+
+    const parentWrongPassRes = await fetch(`${baseUrl}/parent-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: "0300-1110001",
+        password: "WrongPassword123",
+      }),
+    });
+    if (parentWrongPassRes.status !== 401) {
+      throw new Error(`Parent login with wrong password should fail with 401, got ${parentWrongPassRes.status}`);
+    }
+
     const parentRes = await fetch(`${baseUrl}/parent-login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

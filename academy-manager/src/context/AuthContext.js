@@ -60,9 +60,9 @@ export function AuthProvider({ children }) {
     return res;
   };
 
-  // Parent login via Pakistani phone number
-  const parentLogin = async (phone, password = "Demo@1234") => {
-    const res = await api.post("/auth/parent-login", { phone, password: password || "Demo@1234" });
+  // Parent login via Pakistani phone number and password
+  const parentLogin = async (phone, password) => {
+    const res = await api.post("/auth/parent-login", { phone, password });
     if (res.data) {
       setAccessToken(res.data.accessToken || res.data.tokens?.accessToken);
       setUser(res.data.user);

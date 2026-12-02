@@ -10,24 +10,32 @@ const pakistaniPhoneSchema = z
   )
   .transform((val) => normalizePakistaniPhone(val));
 
-export const createTeacherSchema = z.object({
-  name: z
-    .string({ required_error: "Teacher name is required" })
-    .trim()
-    .min(2, "Teacher name must be at least 2 characters")
-    .max(100),
-  phone: pakistaniPhoneSchema,
-  email: z.string().trim().email("Invalid email format").optional().nullable(),
-  qualification: z.string().trim().max(100).optional().nullable(),
-  subject: z.string().trim().max(100).optional().nullable(),
-  salary: z.coerce.number().int().nonnegative().optional().nullable(),
-  joinedOn: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Joined on date format must be YYYY-MM-DD")
-    .default(() => new Date().toISOString().slice(0, 10)),
-  createAccount: z.boolean().default(false),
-  password: z.string().min(8, "Password must be at least 8 characters").optional(),
-});
+export const createTeacherSchema = z
+  .object({
+    name: z
+      .string({ required_error: "Teacher name is required" })
+      .trim()
+      .min(2, "Teacher name must be at least 2 characters")
+      .max(100),
+    phone: pakistaniPhoneSchema,
+    email: z.string().trim().email("Invalid email format").optional().nullable(),
+    qualification: z.string().trim().max(100).optional().nullable(),
+    subject: z.string().trim().max(100).optional().nullable(),
+    salary: z.coerce.number().int().nonnegative().optional().nullable(),
+    joinedOn: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Joined on date format must be YYYY-MM-DD")
+      .default(() => new Date().toISOString().slice(0, 10)),
+    createAccount: z.boolean().default(false),
+    password: z.string().min(8, "Password must be at least 8 characters").optional(),
+  })
+  .refine(
+    (data) => !data.createAccount || (typeof data.password === "string" && data.password.length >= 8),
+    {
+      message: "Password (at least 8 characters) is required when creating a teacher login account",
+      path: ["password"],
+    }
+  );
 
 export const updateTeacherSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),

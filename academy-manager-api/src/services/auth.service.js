@@ -326,8 +326,12 @@ export async function login(email, password, userAgent = null, ip = null) {
 // ============================================================================
 // 3. PARENT LOGIN (Phone Number & Password)
 // ============================================================================
-export async function parentLogin(phone, password = null, userAgent = null, ip = null) {
+export async function parentLogin(phone, password, userAgent = null, ip = null) {
   const genericError = ApiError.unauthorized("Invalid phone number or password.");
+
+  if (!password || typeof password !== "string") {
+    throw genericError;
+  }
 
   const cleanPhone = String(phone).replace(/[^0-9]/g, "");
 
@@ -378,34 +382,32 @@ export async function parentLogin(phone, password = null, userAgent = null, ip =
     );
   }
 
-  // If a password is provided (e.g. via direct API test), verify it
-  if (password) {
-    const isMatch = await bcrypt.compare(password, user.password_hash);
-    if (!isMatch) {
-      const nextFailed = (user.failed_login_count || 0) + 1;
-      await query(
-        `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
-         VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
-        {
-          academyId: user.academy_id,
-          userId: user.id,
-          meta: JSON.stringify({ phone: user.phone, role: "parent", ip, userAgent, reason: "Invalid password" }),
-        }
-      ).catch(() => {});
-
-      if (nextFailed >= 5) {
-        await query(
-          `UPDATE users SET failed_login_count = :nextFailed, locked_until = DATE_ADD(NOW(), INTERVAL 15 MINUTE) WHERE id = :id`,
-          { nextFailed, id: user.id }
-        );
-        throw ApiError.unauthorized("Account has been locked for 15 minutes due to 5 failed attempts.");
-      } else {
-        await query(`UPDATE users SET failed_login_count = :nextFailed WHERE id = :id`, {
-          nextFailed,
-          id: user.id,
-        });
-        throw genericError;
+  // Always verify password for parent login
+  const isMatch = Boolean(user.password_hash) && (await bcrypt.compare(password, user.password_hash));
+  if (!isMatch) {
+    const nextFailed = (user.failed_login_count || 0) + 1;
+    await query(
+      `INSERT INTO activity_logs (academy_id, user_id, action, entity, entity_id, meta)
+       VALUES (:academyId, :userId, 'USER_LOGIN_FAILED', 'users', :userId, :meta)`,
+      {
+        academyId: user.academy_id,
+        userId: user.id,
+        meta: JSON.stringify({ phone: user.phone, role: "parent", ip, userAgent, reason: "Invalid password" }),
       }
+    ).catch(() => {});
+
+    if (nextFailed >= 5) {
+      await query(
+        `UPDATE users SET failed_login_count = :nextFailed, locked_until = DATE_ADD(NOW(), INTERVAL 15 MINUTE) WHERE id = :id`,
+        { nextFailed, id: user.id }
+      );
+      throw ApiError.unauthorized("Account has been locked for 15 minutes due to 5 failed attempts.");
+    } else {
+      await query(`UPDATE users SET failed_login_count = :nextFailed WHERE id = :id`, {
+        nextFailed,
+        id: user.id,
+      });
+      throw genericError;
     }
   }
 

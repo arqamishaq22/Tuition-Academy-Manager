@@ -21,7 +21,9 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [parentPhone, setParentPhone] = useState("");
+  const [parentPassword, setParentPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showParentPassword, setShowParentPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
 
   // Validation & loading states
@@ -51,12 +53,15 @@ export default function LoginPage() {
     } else if (role === "parent" || role === "p1") {
       setLoginMode("parent");
       setParentPhone("0300-1110001");
+      setParentPassword("Demo@1234");
     } else if (role === "p2") {
       setLoginMode("parent");
       setParentPhone("0300-1110002");
+      setParentPassword("Demo@1234");
     } else if (role === "p3") {
       setLoginMode("parent");
       setParentPhone("0300-1110003");
+      setParentPassword("Demo@1234");
     }
   };
 
@@ -84,6 +89,10 @@ export default function LoginPage() {
       newErrors.phone = "Phone number is required.";
     } else if (parentPhone.replace(/[^0-9]/g, "").length < 10) {
       newErrors.phone = "Please enter a valid Pakistani phone number (e.g. 0300-1110001).";
+    }
+
+    if (!parentPassword) {
+      newErrors.password = "Password is required.";
     }
 
     setErrors(newErrors);
@@ -132,12 +141,12 @@ export default function LoginPage() {
         }
       }
     } else {
-      // Parent Login via Phone
+      // Parent Login via Phone & Password
       if (!validateParentForm()) return;
 
       setIsLoading(true);
       try {
-        const res = await parentLogin(parentPhone);
+        const res = await parentLogin(parentPhone, parentPassword);
         setToast({
           isOpen: true,
           type: "success",
@@ -161,7 +170,7 @@ export default function LoginPage() {
             isOpen: true,
             type: "error",
             title: "Parent Login Failed",
-            message: err.message || "Phone number not registered. Please contact your academy.",
+            message: err.message || "Invalid phone number or password. Please verify and try again.",
           });
         }
       }
@@ -191,7 +200,7 @@ export default function LoginPage() {
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             {loginMode === "staff"
               ? "Enter your email and password to access the administrative portal."
-              : "Enter your registered mobile phone number to view child progress."}
+              : "Enter your registered mobile phone number and password to view child progress."}
           </p>
         </div>
 
@@ -375,8 +384,34 @@ export default function LoginPage() {
                 error={errors.phone}
                 leftIcon={Phone}
               />
+
+              {/* Parent Password Field */}
+              <Input
+                id="parentPassword"
+                type={showParentPassword ? "text" : "password"}
+                label="Password"
+                placeholder="Enter your password"
+                autoComplete="current-password"
+                value={parentPassword}
+                onChange={(e) => {
+                  setParentPassword(e.target.value);
+                  if (errors.password) setErrors((prev) => ({ ...prev, password: null }));
+                }}
+                error={errors.password}
+                leftIcon={Lock}
+                rightElement={
+                  <button
+                    type="button"
+                    onClick={() => setShowParentPassword(!showParentPassword)}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer transition-colors"
+                    aria-label={showParentPassword ? "Hide password" : "Show password"}
+                  >
+                    {showParentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                }
+              />
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-normal">
-                No password required. Log in using the mobile phone number provided to the academy administration.
+                Enter your registered mobile phone number and password provided by the academy administration.
               </p>
             </>
           )}
