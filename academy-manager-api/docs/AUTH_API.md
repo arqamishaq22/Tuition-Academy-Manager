@@ -33,7 +33,7 @@ Base URL: `http://localhost:5000/api/v1/auth`
   "name": "Prof. Muhammad Tariq",
   "email": "tariq@scienceacademy.pk",
   "phone": "03001234567",
-  "password": "Password123",
+  "password": "<your-strong-password>",
   "academyName": "Apex Science Academy",
   "city": "Lahore",
   "studentsRange": "50-100",
@@ -77,8 +77,8 @@ Base URL: `http://localhost:5000/api/v1/auth`
 **Request Body**:
 ```json
 {
-  "email": "owner@demo.com",
-  "password": "Demo@1234"
+  "email": "owner@academy.example",
+  "password": "<your-account-password>"
 }
 ```
 
@@ -120,7 +120,7 @@ Base URL: `http://localhost:5000/api/v1/auth`
 ```json
 {
   "phone": "0300-1110001",
-  "password": "Demo@1234"
+  "password": "<your-parent-password>"
 }
 ```
 
@@ -230,8 +230,8 @@ Base URL: `http://localhost:5000/api/v1/auth`
 **Request Body**:
 ```json
 {
-  "currentPassword": "Demo@1234",
-  "newPassword": "NewStrongPassword123"
+  "currentPassword": "<current-password>",
+  "newPassword": "<new-strong-password>"
 }
 ```
 
@@ -279,8 +279,8 @@ Base URL: `http://localhost:5000/api/v1/auth`
 ```json
 {
   "token": "4f18b3d...",
-  "email": "owner@demo.com",
-  "newPassword": "BrandNewPassword123"
+  "email": "owner@academy.example",
+  "newPassword": "<new-strong-password>"
 }
 ```
 

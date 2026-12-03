@@ -1,5 +1,17 @@
-import app from "../src/app.js";
-import { testConnection, query, pool } from "../src/config/db.js";
+import dotenv from "dotenv";
+import { assertLocalDemoEnvironment, getDemoPassword } from "./demoGuard.js";
+
+dotenv.config();
+
+const targetApiUrl = process.env.API_BASE_URL || "http://localhost:5000/api/v1";
+assertLocalDemoEnvironment(targetApiUrl);
+const DEMO_PASSWORD = getDemoPassword();
+const DEMO_OWNER_PASSWORD = process.env.DEMO_OWNER_PASSWORD || DEMO_PASSWORD;
+const DEMO_TEACHER_PASSWORD = process.env.DEMO_TEACHER_PASSWORD || DEMO_PASSWORD;
+const DEMO_PARENT_PASSWORD = process.env.DEMO_PARENT_PASSWORD || DEMO_PASSWORD;
+
+const { default: app } = await import("../src/app.js");
+const { testConnection, pool } = await import("../src/config/db.js");
 
 async function verifyAllRoles() {
   console.log("================================================================================");
@@ -12,6 +24,7 @@ async function verifyAllRoles() {
   const server = app.listen(0);
   const port = server.address().port;
   const baseUrl = `http://localhost:${port}/api/v1`;
+  assertLocalDemoEnvironment(baseUrl);
 
   const results = {};
 
@@ -32,7 +45,7 @@ async function verifyAllRoles() {
     // -------------------------------------------------------------
     // Helper: Login Staff/Teacher/Owner
     // -------------------------------------------------------------
-    async function loginStaff(email, password = "Demo@1234") {
+    async function loginStaff(email, password) {
       const res = await fetch(`${baseUrl}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0" },
@@ -48,7 +61,7 @@ async function verifyAllRoles() {
     // -------------------------------------------------------------
     // Helper: Login Parent
     // -------------------------------------------------------------
-    async function loginParent(phone, password = "Demo@1234") {
+    async function loginParent(phone, password) {
       const res = await fetch(`${baseUrl}/auth/parent-login`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile" },
@@ -67,7 +80,7 @@ async function verifyAllRoles() {
     console.log("\n------------------------------------------------------------");
     console.log("👤 1. TESTING OWNER ACCOUNT: owner@demo.com");
     console.log("------------------------------------------------------------");
-    const owner = await loginStaff("owner@demo.com");
+    const owner = await loginStaff("owner@demo.com", DEMO_OWNER_PASSWORD);
     const ownerToken = owner.token;
 
     // Check 1: Role label & Tab title
@@ -120,7 +133,7 @@ async function verifyAllRoles() {
     console.log("\n------------------------------------------------------------");
     console.log("👤 2. TESTING TEACHER T1: hamza@brightfuture.edu.pk");
     console.log("------------------------------------------------------------");
-    const t1 = await loginStaff("hamza@brightfuture.edu.pk");
+    const t1 = await loginStaff("hamza@brightfuture.edu.pk", DEMO_TEACHER_PASSWORD);
     const t1Token = t1.token;
 
     // Check 1: Role label & Tab title
@@ -175,7 +188,7 @@ async function verifyAllRoles() {
     console.log("\n------------------------------------------------------------");
     console.log("👤 3. TESTING TEACHER T2: usman@brightfuture.edu.pk");
     console.log("------------------------------------------------------------");
-    const t2 = await loginStaff("usman@brightfuture.edu.pk");
+    const t2 = await loginStaff("usman@brightfuture.edu.pk", DEMO_TEACHER_PASSWORD);
     const t2Token = t2.token;
 
     // Check 1: Role label & Tab title
@@ -212,7 +225,7 @@ async function verifyAllRoles() {
     console.log("\n------------------------------------------------------------");
     console.log("👤 4. TESTING TEACHER T3: ayesha@brightfuture.edu.pk");
     console.log("------------------------------------------------------------");
-    const t3 = await loginStaff("ayesha@brightfuture.edu.pk");
+    const t3 = await loginStaff("ayesha@brightfuture.edu.pk", DEMO_TEACHER_PASSWORD);
     const t3Token = t3.token;
 
     // Check 1: Role label & Tab title
@@ -249,7 +262,7 @@ async function verifyAllRoles() {
     console.log("\n------------------------------------------------------------");
     console.log("👤 5. TESTING PARENT P1: 0300-1110001 (1 Child)");
     console.log("------------------------------------------------------------");
-    const p1 = await loginParent("0300-1110001");
+    const p1 = await loginParent("0300-1110001", DEMO_PARENT_PASSWORD);
     const p1Token = p1.token;
 
     // Check 1: Role label & Tab title
@@ -288,7 +301,7 @@ async function verifyAllRoles() {
     console.log("\n------------------------------------------------------------");
     console.log("👤 6. TESTING PARENT P2: 0300-1110002 (2 Children)");
     console.log("------------------------------------------------------------");
-    const p2 = await loginParent("0300-1110002");
+    const p2 = await loginParent("0300-1110002", DEMO_PARENT_PASSWORD);
     const p2Token = p2.token;
 
     // Check 1: Role label & Tab title
@@ -323,7 +336,7 @@ async function verifyAllRoles() {
     console.log("\n------------------------------------------------------------");
     console.log("👤 7. TESTING PARENT P3: 0300-1110003 (3 Children)");
     console.log("------------------------------------------------------------");
-    const p3 = await loginParent("0300-1110003");
+    const p3 = await loginParent("0300-1110003", DEMO_PARENT_PASSWORD);
     const p3Token = p3.token;
 
     // Check 1: Role label & Tab title

@@ -1,4 +1,14 @@
-const API_BASE = 'http://localhost:5000/api/v1';
+import dotenv from 'dotenv';
+import { assertLocalDemoEnvironment, getDemoPassword } from './demoGuard.js';
+
+dotenv.config();
+
+const API_BASE = process.env.API_BASE_URL || 'http://localhost:5000/api/v1';
+
+assertLocalDemoEnvironment(API_BASE);
+const DEMO_OWNER_PASSWORD = getDemoPassword('DEMO_OWNER_PASSWORD');
+const DEMO_PARENT_PASSWORD = getDemoPassword('DEMO_PARENT_PASSWORD');
+const DEMO_TEACHER_PASSWORD = getDemoPassword('DEMO_TEACHER_PASSWORD');
 
 async function api(path, options = {}) {
   const url = `${API_BASE}${path}`;
@@ -34,7 +44,7 @@ async function runLiveDemo() {
     method: 'POST',
     body: JSON.stringify({
       email: 'owner@demo.com',
-      password: 'Demo@1234',
+      password: DEMO_OWNER_PASSWORD,
     }),
   });
   console.log('Login Status:', ownerLogin.status);
@@ -171,7 +181,7 @@ async function runLiveDemo() {
     method: 'POST',
     body: JSON.stringify({
       email: 'parent.tariq@demo.com',
-      password: 'Demo@1234',
+      password: DEMO_PARENT_PASSWORD,
     }),
   });
   console.log('Parent Login Status:', parentLogin.status);
@@ -197,7 +207,7 @@ async function runLiveDemo() {
     method: 'POST',
     body: JSON.stringify({
       email: 'hamza@brightfuture.edu.pk',
-      password: 'Demo@1234',
+      password: DEMO_TEACHER_PASSWORD,
     }),
   });
   console.log('Teacher Login Status:', teacherLogin.status);

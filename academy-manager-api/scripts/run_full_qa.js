@@ -1,10 +1,16 @@
 import mysql from 'mysql2/promise';
 import dotenv from 'dotenv';
 import fs from 'fs';
-import path from 'path';
+import { assertLocalDemoEnvironment, getDemoPassword } from './demoGuard.js';
+
 dotenv.config();
 
-const API_BASE = 'http://localhost:5000/api/v1';
+const API_BASE = process.env.API_BASE_URL || 'http://localhost:5000/api/v1';
+
+assertLocalDemoEnvironment(API_BASE);
+const DEMO_OWNER_PASSWORD = getDemoPassword('DEMO_OWNER_PASSWORD');
+const DEMO_TEACHER_PASSWORD = getDemoPassword('DEMO_TEACHER_PASSWORD');
+const DEMO_PARENT_PASSWORD = getDemoPassword('DEMO_PARENT_PASSWORD');
 
 async function main() {
   console.log("================================================================");
@@ -55,7 +61,7 @@ async function main() {
   console.log("\n--- [PART 1.5] FEES GENERATION, PAYMENTS & OVERDRAW VALIDATION ---");
   const ownerLoginRes = await api('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email: 'owner@demo.com', password: 'Demo@1234' })
+    body: JSON.stringify({ email: 'owner@demo.com', password: DEMO_OWNER_PASSWORD })
   });
   const ownerToken = ownerLoginRes.data?.data?.accessToken;
   if (!ownerToken) {
@@ -395,7 +401,7 @@ async function main() {
     console.log(`\nTesting ${t.name}...`);
     const tLogin = await api('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: t.email, password: 'Demo@1234' })
+      body: JSON.stringify({ email: t.email, password: DEMO_TEACHER_PASSWORD })
     });
     const tToken = tLogin.data?.data?.accessToken;
     if (!tToken) {
@@ -453,7 +459,7 @@ async function main() {
   console.log("Testing Parent P1 (0300-1110001)...");
   const p1Login = await api('/auth/parent-login', {
     method: 'POST',
-    body: JSON.stringify({ phone: '0300-1110001', password: 'Demo@1234' })
+    body: JSON.stringify({ phone: '0300-1110001', password: DEMO_PARENT_PASSWORD })
   });
   const p1Token = p1Login.data?.data?.accessToken;
   const p1Headers = { Authorization: `Bearer ${p1Token}` };
@@ -476,7 +482,7 @@ async function main() {
   console.log("Testing Parent P2 (0300-1110002) with 2 Siblings...");
   const p2Login = await api('/auth/parent-login', {
     method: 'POST',
-    body: JSON.stringify({ phone: '0300-1110002', password: 'Demo@1234' })
+    body: JSON.stringify({ phone: '0300-1110002', password: DEMO_PARENT_PASSWORD })
   });
   const p2Token = p2Login.data?.data?.accessToken;
   const p2Headers = { Authorization: `Bearer ${p2Token}` };
