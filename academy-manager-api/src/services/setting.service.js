@@ -1,42 +1,11 @@
 import bcrypt from "bcryptjs";
-import crypto from "crypto";
 import { query, withTransaction } from "../config/db.js";
 import env from "../config/env.js";
 import ApiError from "../utils/ApiError.js";
 import { normalizePakistaniPhone, formatPakistaniPhone } from "../utils/phone.js";
+import { generateStrongTemporaryPassword } from "../utils/password.js";
 import logger from "../utils/logger.js";
 import storageService from "./storage.js";
-
-/**
- * Generates a cryptographically random temporary password (>= 12 chars)
- * containing uppercase, lowercase, numeric, and symbol characters.
- */
-function generateStrongTemporaryPassword(length = 16) {
-  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const lower = "abcdefghijkmnopqrstuvwxyz";
-  const digits = "23456789";
-  const symbols = "!@#$%^&*";
-  const all = upper + lower + digits + symbols;
-
-  const chars = [
-    upper[crypto.randomInt(upper.length)],
-    lower[crypto.randomInt(lower.length)],
-    digits[crypto.randomInt(digits.length)],
-    symbols[crypto.randomInt(symbols.length)],
-  ];
-
-  const targetLength = Math.max(length, 12);
-  while (chars.length < targetLength) {
-    chars.push(all[crypto.randomInt(all.length)]);
-  }
-
-  for (let i = chars.length - 1; i > 0; i--) {
-    const j = crypto.randomInt(i + 1);
-    [chars[i], chars[j]] = [chars[j], chars[i]];
-  }
-
-  return chars.join("");
-}
 
 const PLAN_LIMITS = {
   free_pilot: 50,

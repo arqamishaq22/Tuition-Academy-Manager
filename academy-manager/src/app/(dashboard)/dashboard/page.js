@@ -22,9 +22,9 @@ import {
   Trophy,
   BookOpen,
   GraduationCap,
-  ShieldCheck,
   Laptop,
   Smartphone,
+  BarChart3,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -47,6 +47,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Badge } from "@/components/ui/Badge";
 import { Avatar } from "@/components/ui/Avatar";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { AccessDeniedCard } from "@/components/ui/AccessDeniedCard";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
@@ -59,7 +60,6 @@ function AnimatedCounter({ end = 0, prefix = "", suffix = "", duration = 800 }) 
   const [count, setCount] = useState(0);
 
   useEffect(() => {
-    let start = 0;
     const steps = 25;
     const stepDuration = duration / steps;
     const target = Number(end) || 0;
@@ -167,13 +167,15 @@ function CustomAreaTooltip({ active, payload, label }) {
 }
 
 export default function DashboardPage() {
-  const { user, academy } = useAuth();
+  const { user, academy, loading: authLoading } = useAuth();
   const toast = useToast();
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
 
+  const canViewDashboard = !authLoading && Boolean(user) && user.role !== "parent";
   const isTeacher = user?.role === "teacher";
-  const isOwner = user?.role === "owner";
+  const canViewFinance = !authLoading && (user?.role === "owner" || user?.role === "staff");
+  const isOwner = !authLoading && user?.role === "owner";
 
   const [timeFilter, setTimeFilter] = useState("last_6");
   const [{ greeting, todayFormatted }] = useState(getGreetingAndDate);
@@ -188,14 +190,15 @@ export default function DashboardPage() {
     loading: overviewLoading,
     error: overviewError,
     refetch: refetchOverview,
-  } = useApi("dashboard/overview", () => dashboardService.getOverview());
+  } = useApi(canViewDashboard ? "dashboard/overview" : null, () => dashboardService.getOverview());
 
   // 2. Fetch Fees Trend (Owner / Staff only)
   const {
     data: feesTrend,
     loading: trendLoading,
+    error: trendError,
     refetch: refetchTrend,
-  } = useApi(!isTeacher ? `dashboard/fees-trend-${monthsParam}` : null, () =>
+  } = useApi(canViewFinance ? `dashboard/fees-trend-${monthsParam}` : null, () =>
     dashboardService.getFeesTrend(monthsParam)
   );
 
@@ -203,15 +206,17 @@ export default function DashboardPage() {
   const {
     data: feeStatus,
     loading: statusLoading,
+    error: statusError,
     refetch: refetchStatus,
-  } = useApi(!isTeacher ? "dashboard/fee-status" : null, () => dashboardService.getFeeStatus());
+  } = useApi(canViewFinance ? "dashboard/fee-status" : null, () => dashboardService.getFeeStatus());
 
   // 4. Fetch Weekly Attendance
   const {
     data: weeklyAttendance,
     loading: attendanceLoading,
+    error: attendanceError,
     refetch: refetchAttendance,
-  } = useApi("dashboard/attendance-weekly", () =>
+  } = useApi(canViewDashboard ? "dashboard/attendance-weekly" : null, () =>
     dashboardService.getWeeklyAttendance()
   );
 
@@ -219,15 +224,17 @@ export default function DashboardPage() {
   const {
     data: feesDue,
     loading: feesDueLoading,
+    error: feesDueError,
     refetch: refetchFeesDue,
-  } = useApi(!isTeacher ? "dashboard/fees-due" : null, () => dashboardService.getFeesDue(7));
+  } = useApi(canViewFinance ? "dashboard/fees-due" : null, () => dashboardService.getFeesDue(7));
 
-  // 6. Fetch Recent Activity
+  // 6. Fetch Recent Activity (backend scopes by role)
   const {
     data: recentActivity,
     loading: activityLoading,
+    error: activityError,
     refetch: refetchActivity,
-  } = useApi("dashboard/recent-activity", () =>
+  } = useApi(canViewDashboard ? "dashboard/recent-activity" : null, () =>
     dashboardService.getRecentActivity(10)
   );
 
@@ -235,8 +242,11 @@ export default function DashboardPage() {
   const {
     data: topClasses,
     loading: topClassesLoading,
+    error: topClassesError,
     refetch: refetchTopClasses,
-  } = useApi("dashboard/top-classes", () => dashboardService.getTopClasses());
+  } = useApi(canViewDashboard ? "dashboard/top-classes" : null, () =>
+    dashboardService.getTopClasses()
+  );
 
   // 8. Fetch Recent Logins (Owner Only)
   const {
@@ -244,14 +254,14 @@ export default function DashboardPage() {
     loading: loginActivityLoading,
     refetch: refetchLoginActivity,
   } = useApi(isOwner ? "dashboard/login-activity-preview" : null, () =>
-    isOwner ? dashboardService.getLoginActivity({ limit: 5 }) : Promise.resolve({ data: null })
+    dashboardService.getLoginActivity({ limit: 5 })
   );
 
-  const isLoading = overviewLoading && !overview;
+  const isLoading = (authLoading || overviewLoading) && !overview;
 
   const handleRefetchAll = () => {
     refetchOverview();
-    if (!isTeacher) {
+    if (canViewFinance) {
       refetchTrend?.();
       refetchStatus?.();
       refetchFeesDue?.();
@@ -285,65 +295,73 @@ export default function DashboardPage() {
     }
   };
 
-  // Prepare Fee Status Donut Data
+  // Prepare Fee Status Donut Data from backend array: [{ status, label, count, amount }]
+  const statusItems = Array.isArray(feeStatus) ? feeStatus : [];
+  const totalFeeAmount = statusItems.reduce((acc, s) => acc + Number(s.amount || 0), 0);
+  const findStatus = (key) => statusItems.find((s) => s.status === key) || { amount: 0, count: 0 };
+
+  const paidItem = findStatus("paid");
+  const pendingItem = findStatus("pending");
+  const partialItem = findStatus("partial");
+  const overdueItem = findStatus("overdue");
+
   const donutData = [
     {
       name: "Paid",
-      value: feeStatus?.paid?.amount || 0,
+      value: Number(paidItem.amount || 0),
+      count: Number(paidItem.count || 0),
       color: "#10B981",
-      percent: feeStatus?.paid?.percent ? `${feeStatus.paid.percent}%` : "0%",
+      percent:
+        totalFeeAmount > 0
+          ? `${Math.round((Number(paidItem.amount || 0) / totalFeeAmount) * 100)}%`
+          : "0%",
     },
     {
       name: "Pending",
-      value: feeStatus?.pending?.amount || 0,
+      value: Number(pendingItem.amount || 0),
+      count: Number(pendingItem.count || 0),
       color: "#F59E0B",
-      percent: feeStatus?.pending?.percent ? `${feeStatus.pending.percent}%` : "0%",
+      percent:
+        totalFeeAmount > 0
+          ? `${Math.round((Number(pendingItem.amount || 0) / totalFeeAmount) * 100)}%`
+          : "0%",
+    },
+    {
+      name: "Partial",
+      value: Number(partialItem.amount || 0),
+      count: Number(partialItem.count || 0),
+      color: "#6366F1",
+      percent:
+        totalFeeAmount > 0
+          ? `${Math.round((Number(partialItem.amount || 0) / totalFeeAmount) * 100)}%`
+          : "0%",
     },
     {
       name: "Overdue",
-      value: feeStatus?.overdue?.amount || 0,
+      value: Number(overdueItem.amount || 0),
+      count: Number(overdueItem.count || 0),
       color: "#F43F5E",
-      percent: feeStatus?.overdue?.percent ? `${feeStatus.overdue.percent}%` : "0%",
+      percent:
+        totalFeeAmount > 0
+          ? `${Math.round((Number(overdueItem.amount || 0) / totalFeeAmount) * 100)}%`
+          : "0%",
     },
   ];
 
-  const totalFeeAmount = donutData.reduce((acc, d) => acc + (d.value || 0), 0);
+  // Prepare Fees Trend & Weekly Attendance Real Data Flags
+  const feesTrendData = Array.isArray(feesTrend) ? feesTrend : [];
+  const hasTrendData =
+    feesTrendData.length > 0 && feesTrendData.some((d) => Number(d.collected || 0) > 0);
 
-  // If overall total is 0, display fallback segments matching the design (Green & Amber) so circle is always shown
-  const displayDonutData =
-    totalFeeAmount > 0
-      ? donutData
-      : [
-          {
-            name: "Paid",
-            value: 70,
-            color: "#10B981",
-            percent: "0%",
-            isPlaceholder: true,
-          },
-          {
-            name: "Pending",
-            value: 30,
-            color: "#F59E0B",
-            percent: "0%",
-            isPlaceholder: true,
-          },
-        ];
-
-  // Prepare Weekly Attendance Data
   const attendanceChartData = Array.isArray(weeklyAttendance)
     ? weeklyAttendance.map((d) => ({
         day: d.day || d.dayName,
-        rate: Math.round(Number(d.percent || d.percentage || 0)),
+        rate: Math.round(Number(d.percent ?? d.percentage ?? 0)),
+        total: Number(d.total || 0),
       }))
-    : [
-        { day: "Mon", rate: 0 },
-        { day: "Tue", rate: 0 },
-        { day: "Wed", rate: 0 },
-        { day: "Thu", rate: 0 },
-        { day: "Fri", rate: 0 },
-        { day: "Sat", rate: 0 },
-      ];
+    : [];
+  const hasAttendanceData =
+    attendanceChartData.length > 0 && attendanceChartData.some((d) => d.total > 0);
 
   // Map Activity Icons & Color Styles
   const getActivityMeta = (action, entityType) => {
@@ -385,8 +403,15 @@ export default function DashboardPage() {
   const chartStroke = isDark ? "#334155" : "#E2E8F0";
   const chartText = isDark ? "#94A3B8" : "#64748B";
 
-  // Error State with Retry
+  // Error / 403 State with Retry
   if (overviewError && !overview) {
+    if (overviewError.status === 403) {
+      return (
+        <AccessDeniedCard
+          message={overviewError.message || "You do not have permission to view this dashboard."}
+        />
+      );
+    }
     return (
       <div className="flex flex-col items-center justify-center min-h-[50vh] p-8 text-center">
         <div className="h-14 w-14 rounded-2xl bg-rose-50 text-rose-500 dark:bg-rose-950/50 flex items-center justify-center mb-4">
@@ -594,6 +619,18 @@ export default function DashboardPage() {
 
         {/* Action Buttons with subtle colorful highlights */}
         <div className="flex items-center gap-2.5 overflow-x-auto pb-1 sm:pb-0">
+          {!isTeacher && (
+            <Link href="/reports">
+              <Button
+                size="sm"
+                variant="outline"
+                leftIcon={BarChart3}
+                className="shrink-0 border-indigo-200 dark:border-indigo-900/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+              >
+                Reports
+              </Button>
+            </Link>
+          )}
           {!isTeacher && (
             <Link href="/students">
               <Button
@@ -828,10 +865,16 @@ export default function DashboardPage() {
               Top Batch Attendance
             </span>
             <p className="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate mt-0.5">
-              {topClasses?.[0]?.className || topClasses?.[0]?.name || "Class Batch"} •{" "}
-              <span className="text-amber-600 dark:text-amber-400 font-mono">
-                {Math.round(Number(topClasses?.[0]?.attendancePercent || topClasses?.[0]?.attendanceRate || 95))}% Present
-              </span>
+              {Array.isArray(topClasses) && topClasses.length > 0 ? (
+                <>
+                  {topClasses[0].className || topClasses[0].name} •{" "}
+                  <span className="text-amber-600 dark:text-amber-400 font-mono">
+                    {Math.round(Number(topClasses[0].attendancePercent ?? topClasses[0].attendanceRate ?? 0))}% Present
+                  </span>
+                </>
+              ) : (
+                <span className="text-slate-400 font-normal">No attendance marked yet</span>
+              )}
             </p>
           </div>
         </div>
@@ -918,43 +961,63 @@ export default function DashboardPage() {
 
           {/* Area Chart Container */}
           <div className="w-full h-64 sm:h-72 min-h-[240px] pt-2">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={Array.isArray(feesTrend) && feesTrend.length ? feesTrend : [{ month: "Nov", collected: 0 }]}
-                margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="feeGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2563EB" stopOpacity={0.45} />
-                    <stop offset="95%" stopColor="#06B6D4" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartStroke} vertical={false} />
-                <XAxis
-                  dataKey="month"
-                  stroke={chartText}
-                  fontSize={12}
-                  tickLine={false}
-                  axisLine={{ stroke: chartStroke }}
-                />
-                <YAxis
-                  stroke={chartText}
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(val) => (val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val)}
-                />
-                <Tooltip content={<CustomAreaTooltip />} />
-                <Area
-                  type="monotone"
-                  dataKey="collected"
-                  stroke="#2563EB"
-                  strokeWidth={3}
-                  fillOpacity={1}
-                  fill="url(#feeGradient)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            {trendLoading && !feesTrend ? (
+              <Skeleton className="h-full w-full rounded-xl" />
+            ) : trendError ? (
+              <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-xs text-rose-500">
+                <AlertCircle className="h-6 w-6" />
+                <p>{trendError.message || "Failed to load fee trend."}</p>
+                <Button size="sm" variant="outline" onClick={() => refetchTrend()}>
+                  Retry
+                </Button>
+              </div>
+            ) : !hasTrendData ? (
+              <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-xs text-slate-400">
+                <Wallet className="h-8 w-8 text-slate-300 dark:text-slate-600" />
+                <p className="font-semibold text-slate-600 dark:text-slate-300">
+                  No fee collections recorded yet
+                </p>
+                <p>Collected tuition trends for this period will chart here.</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={feesTrendData}
+                  margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="feeGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2563EB" stopOpacity={0.45} />
+                      <stop offset="95%" stopColor="#06B6D4" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartStroke} vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    stroke={chartText}
+                    fontSize={12}
+                    tickLine={false}
+                    axisLine={{ stroke: chartStroke }}
+                  />
+                  <YAxis
+                    stroke={chartText}
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(val) => (val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val)}
+                  />
+                  <Tooltip content={<CustomAreaTooltip />} />
+                  <Area
+                    type="monotone"
+                    dataKey="collected"
+                    stroke="#2563EB"
+                    strokeWidth={3}
+                    fillOpacity={1}
+                    fill="url(#feeGradient)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </Card>
 
@@ -967,44 +1030,64 @@ export default function DashboardPage() {
 
           {/* Donut Chart with Center Label */}
           <div className="relative w-full h-52 min-h-[200px] flex items-center justify-center">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={displayDonutData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={55}
-                  outerRadius={80}
-                  paddingAngle={totalFeeAmount > 0 ? 4 : 2}
-                  dataKey="value"
-                >
-                  {displayDonutData.map((entry, index) => (
-                    <Cell
-                      key={`cell-${index}`}
-                      fill={entry.color}
-                      stroke={isDark ? "#131A2E" : "#FFFFFF"}
-                      strokeWidth={2}
+            {statusLoading && !feeStatus ? (
+              <Skeleton className="h-44 w-44 rounded-full" />
+            ) : statusError ? (
+              <div className="text-center space-y-2 text-xs text-rose-500">
+                <p>{statusError.message || "Failed to load fee status."}</p>
+                <Button size="sm" variant="outline" onClick={() => refetchStatus()}>
+                  Retry
+                </Button>
+              </div>
+            ) : totalFeeAmount === 0 ? (
+              <div className="text-center space-y-1.5 text-xs text-slate-400">
+                <Wallet className="h-8 w-8 text-slate-300 dark:text-slate-600 mx-auto" />
+                <p className="font-semibold text-slate-600 dark:text-slate-300">
+                  No fee invoices this month
+                </p>
+                <p>Generate monthly vouchers to view status breakdown.</p>
+              </div>
+            ) : (
+              <>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={donutData.filter((d) => d.value > 0)}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={55}
+                      outerRadius={80}
+                      paddingAngle={4}
+                      dataKey="value"
+                    >
+                      {donutData
+                        .filter((d) => d.value > 0)
+                        .map((entry, index) => (
+                          <Cell
+                            key={`cell-${index}`}
+                            fill={entry.color}
+                            stroke={isDark ? "#131A2E" : "#FFFFFF"}
+                            strokeWidth={2}
+                          />
+                        ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(value, name) => [
+                        `Rs. ${new Intl.NumberFormat("en-PK").format(value)}`,
+                        name || "Status",
+                      ]}
                     />
-                  ))}
-                </Pie>
-                <Tooltip
-                  formatter={(value, name, item) => [
-                    totalFeeAmount > 0
-                      ? `Rs. ${new Intl.NumberFormat("en-PK").format(value)}`
-                      : `Rs. 0 (${item?.payload?.percent || "0%"})`,
-                    name || "Status",
-                  ]}
-                />
-              </PieChart>
-            </ResponsiveContainer>
+                  </PieChart>
+                </ResponsiveContainer>
 
-            {/* Total In Center */}
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-[11px] font-medium text-slate-400">Total</span>
-              <span className="font-heading font-extrabold text-sm text-slate-900 dark:text-white">
-                Rs. {totalFeeAmount >= 1000 ? `${(totalFeeAmount / 1000).toFixed(0)}k` : totalFeeAmount}
-              </span>
-            </div>
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span className="text-[11px] font-medium text-slate-400">Total</span>
+                  <span className="font-heading font-extrabold text-sm text-slate-900 dark:text-white">
+                    Rs. {totalFeeAmount >= 1000 ? `${(totalFeeAmount / 1000).toFixed(0)}k` : totalFeeAmount}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Legend */}
@@ -1048,36 +1131,55 @@ export default function DashboardPage() {
 
           {/* Bar Chart Container */}
           <div className="w-full h-64 min-h-[240px] pt-2">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={attendanceChartData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="attendanceBarGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#3B82F6" />
-                    <stop offset="100%" stopColor="#4F46E5" />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartStroke} vertical={false} />
-                <XAxis dataKey="day" stroke={chartText} fontSize={12} tickLine={false} />
-                <YAxis
-                  stroke={chartText}
-                  fontSize={11}
-                  domain={[0, 100]}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(val) => `${val}%`}
-                />
-                <Tooltip
-                  formatter={(value) => [`${value}% Attendance`, "Rate"]}
-                  contentStyle={{
-                    backgroundColor: isDark ? "#131A2E" : "#FFFFFF",
-                    borderColor: isDark ? "#334155" : "#E2E8F0",
-                    borderRadius: "12px",
-                    fontSize: "12px",
-                  }}
-                />
-                <Bar dataKey="rate" fill="url(#attendanceBarGradient)" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {attendanceLoading && !weeklyAttendance ? (
+              <Skeleton className="h-full w-full rounded-xl" />
+            ) : attendanceError ? (
+              <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-xs text-rose-500">
+                <p>{attendanceError.message || "Failed to load weekly attendance."}</p>
+                <Button size="sm" variant="outline" onClick={() => refetchAttendance()}>
+                  Retry
+                </Button>
+              </div>
+            ) : !hasAttendanceData ? (
+              <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-xs text-slate-400">
+                <CalendarCheck className="h-8 w-8 text-slate-300 dark:text-slate-600" />
+                <p className="font-semibold text-slate-600 dark:text-slate-300">
+                  No attendance marked this week yet
+                </p>
+                <p>Daily attendance bars appear once sessions are recorded.</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={attendanceChartData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="attendanceBarGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#3B82F6" />
+                      <stop offset="100%" stopColor="#4F46E5" />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartStroke} vertical={false} />
+                  <XAxis dataKey="day" stroke={chartText} fontSize={12} tickLine={false} />
+                  <YAxis
+                    stroke={chartText}
+                    fontSize={11}
+                    domain={[0, 100]}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(val) => `${val}%`}
+                  />
+                  <Tooltip
+                    formatter={(value) => [`${value}% Attendance`, "Rate"]}
+                    contentStyle={{
+                      backgroundColor: isDark ? "#131A2E" : "#FFFFFF",
+                      borderColor: isDark ? "#334155" : "#E2E8F0",
+                      borderRadius: "12px",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Bar dataKey="rate" fill="url(#attendanceBarGradient)" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </Card>
 
@@ -1096,7 +1198,19 @@ export default function DashboardPage() {
           </div>
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800/80 my-2">
-            {Array.isArray(feesDue) && feesDue.length > 0 ? (
+            {feesDueLoading && !feesDue ? (
+              <div className="space-y-2 py-2">
+                <Skeleton className="h-12 w-full rounded-xl" />
+                <Skeleton className="h-12 w-full rounded-xl" />
+              </div>
+            ) : feesDueError ? (
+              <div className="py-6 text-center text-xs text-rose-500 space-y-2">
+                <p>{feesDueError.message || "Failed to load due invoices."}</p>
+                <Button size="sm" variant="outline" onClick={() => refetchFeesDue()}>
+                  Retry
+                </Button>
+              </div>
+            ) : Array.isArray(feesDue) && feesDue.length > 0 ? (
               feesDue.slice(0, 5).map((invoice) => (
                 <div
                   key={invoice.feeId || invoice.studentId}
@@ -1117,7 +1231,7 @@ export default function DashboardPage() {
                   <div className="flex items-center justify-between sm:justify-end space-x-3">
                     <div className="text-left sm:text-right">
                       <p className="text-xs font-bold text-slate-900 dark:text-white font-mono">
-                        Rs. {new Intl.NumberFormat("en-PK").format(invoice.amount || 0)}
+                        Rs. {new Intl.NumberFormat("en-PK").format(invoice.balance ?? invoice.amount ?? 0)}
                       </p>
                       <Badge
                         variant={invoice.isOverdue || invoice.status === "overdue" ? "danger" : "warning"}
@@ -1125,7 +1239,7 @@ export default function DashboardPage() {
                       >
                         {invoice.isOverdue || invoice.status === "overdue"
                           ? "Overdue"
-                          : `Due ${invoice.dueDate ? invoice.dueDate.slice(5) : "Soon"}`}
+                          : `Due ${invoice.dueDate ? String(invoice.dueDate).slice(5, 10) : "Soon"}`}
                       </Badge>
                     </div>
 
@@ -1174,36 +1288,55 @@ export default function DashboardPage() {
 
         {/* Bar Chart Container */}
         <div className="w-full h-64 min-h-[240px] pt-2">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={attendanceChartData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
-              <defs>
-                <linearGradient id="attendanceBarGradientTeacher" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#3B82F6" />
-                  <stop offset="100%" stopColor="#4F46E5" />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke={chartStroke} vertical={false} />
-              <XAxis dataKey="day" stroke={chartText} fontSize={12} tickLine={false} />
-              <YAxis
-                stroke={chartText}
-                fontSize={11}
-                domain={[0, 100]}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(val) => `${val}%`}
-              />
-              <Tooltip
-                formatter={(value) => [`${value}% Attendance`, "Rate"]}
-                contentStyle={{
-                  backgroundColor: isDark ? "#131A2E" : "#FFFFFF",
-                  borderColor: isDark ? "#334155" : "#E2E8F0",
-                  borderRadius: "12px",
-                  fontSize: "12px",
-                }}
-              />
-              <Bar dataKey="rate" fill="url(#attendanceBarGradientTeacher)" radius={[6, 6, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          {attendanceLoading && !weeklyAttendance ? (
+            <Skeleton className="h-full w-full rounded-xl" />
+          ) : attendanceError ? (
+            <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-xs text-rose-500">
+              <p>{attendanceError.message || "Failed to load class attendance."}</p>
+              <Button size="sm" variant="outline" onClick={() => refetchAttendance()}>
+                Retry
+              </Button>
+            </div>
+          ) : !hasAttendanceData ? (
+            <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-xs text-slate-400">
+              <CalendarCheck className="h-8 w-8 text-slate-300 dark:text-slate-600" />
+              <p className="font-semibold text-slate-600 dark:text-slate-300">
+                No class attendance marked this week yet
+              </p>
+              <p>Weekly rates will chart after marking your classes.</p>
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={attendanceChartData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="attendanceBarGradientTeacher" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#3B82F6" />
+                    <stop offset="100%" stopColor="#4F46E5" />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke={chartStroke} vertical={false} />
+                <XAxis dataKey="day" stroke={chartText} fontSize={12} tickLine={false} />
+                <YAxis
+                  stroke={chartText}
+                  fontSize={11}
+                  domain={[0, 100]}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(val) => `${val}%`}
+                />
+                <Tooltip
+                  formatter={(value) => [`${value}% Attendance`, "Rate"]}
+                  contentStyle={{
+                    backgroundColor: isDark ? "#131A2E" : "#FFFFFF",
+                    borderColor: isDark ? "#334155" : "#E2E8F0",
+                    borderRadius: "12px",
+                    fontSize: "12px",
+                  }}
+                />
+                <Bar dataKey="rate" fill="url(#attendanceBarGradientTeacher)" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </Card>
 
@@ -1285,9 +1418,21 @@ export default function DashboardPage() {
           </CardHeader>
 
           <CardContent className="space-y-4">
-            {Array.isArray(recentActivity) && recentActivity.length > 0 ? (
+            {activityLoading && !recentActivity ? (
+              <div className="space-y-3">
+                <Skeleton className="h-10 w-full rounded-xl" />
+                <Skeleton className="h-10 w-full rounded-xl" />
+              </div>
+            ) : activityError ? (
+              <div className="py-6 text-center text-xs text-rose-500 space-y-2">
+                <p>{activityError.message || "Failed to load activity log."}</p>
+                <Button size="sm" variant="outline" onClick={() => refetchActivity()}>
+                  Retry
+                </Button>
+              </div>
+            ) : Array.isArray(recentActivity) && recentActivity.length > 0 ? (
               recentActivity.slice(0, 5).map((act) => {
-                const { Icon, colorClass } = getActivityMeta(act.action, act.entityType);
+                const { Icon, colorClass } = getActivityMeta(act.action, act.entity);
                 return (
                   <div key={act.id || act.createdAt} className="flex items-start space-x-3 text-left">
                     <div className={cn("h-8 w-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 shadow-2xs", colorClass)}>
@@ -1295,14 +1440,14 @@ export default function DashboardPage() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
-                        {act.title || act.action || "Academy Event"}
+                        {act.text || act.title || act.action || "Academy Event"}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {act.description || act.details || "System action logged"}
+                        {act.userName ? `By ${act.userName}` : "System"}
                       </p>
                     </div>
                     <span className="text-[10px] text-slate-400 shrink-0 font-medium">
-                      {act.timeAgo || act.createdAt ? new Date(act.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Just now"}
+                      {formatRelativeTime(act.createdAt)}
                     </span>
                   </div>
                 );
@@ -1328,7 +1473,19 @@ export default function DashboardPage() {
           </CardHeader>
 
           <CardContent className="space-y-4">
-            {Array.isArray(topClasses) && topClasses.length > 0 ? (
+            {topClassesLoading && !topClasses ? (
+              <div className="space-y-3">
+                <Skeleton className="h-8 w-full rounded-xl" />
+                <Skeleton className="h-8 w-full rounded-xl" />
+              </div>
+            ) : topClassesError ? (
+              <div className="py-6 text-center text-xs text-rose-500 space-y-2">
+                <p>{topClassesError.message || "Failed to load top classes."}</p>
+                <Button size="sm" variant="outline" onClick={() => refetchTopClasses()}>
+                  Retry
+                </Button>
+              </div>
+            ) : Array.isArray(topClasses) && topClasses.length > 0 ? (
               topClasses.map((cls, idx) => {
                 const rate = Math.round(Number(cls.attendancePercent || cls.attendanceRate || 0));
                 const BATCH_GRADIENTS = [

@@ -27,12 +27,24 @@ export const createTeacherSchema = z
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Joined on date format must be YYYY-MM-DD")
       .default(() => new Date().toISOString().slice(0, 10)),
     createAccount: z.boolean().default(false),
+    useTemporaryPassword: z.boolean().default(false),
     password: z.string().min(8, "Password must be at least 8 characters").optional(),
   })
   .refine(
-    (data) => !data.createAccount || (typeof data.password === "string" && data.password.length >= 8),
+    (data) => !data.createAccount || (typeof data.email === "string" && data.email.trim().length > 0),
     {
-      message: "Password (at least 8 characters) is required when creating a teacher login account",
+      message: "Email is required when creating a teacher login account",
+      path: ["email"],
+    }
+  )
+  .refine(
+    (data) =>
+      !data.createAccount ||
+      data.useTemporaryPassword ||
+      (typeof data.password === "string" && data.password.length >= 8),
+    {
+      message:
+        "Provide a password (at least 8 characters) or select auto-generated temporary password",
       path: ["password"],
     }
   );

@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { query, withTransaction } from "../config/db.js";
 import ApiError from "../utils/ApiError.js";
 import { normalizePakistaniPhone } from "../utils/phone.js";
+import { generateStrongTemporaryPassword } from "../utils/password.js";
 
 // ============================================================================
 // 1. GET ALL TEACHERS
@@ -132,6 +133,7 @@ export async function getTeacherById(academyId, teacherId) {
 // ============================================================================
 export async function createTeacher(academyId, data, currentUserId = null) {
   let createdTeacherId = null;
+  let generatedTemporaryPassword = null;
   await withTransaction(async (conn) => {
     let userId = null;
 
@@ -153,19 +155,26 @@ export async function createTeacher(academyId, data, currentUserId = null) {
         throw ApiError.conflict("A user account with this email already exists in this academy.");
       }
 
-      if (!data.password || data.password.length < 8) {
+      let rawPassword = data.password;
+      let mustChangePassword = false;
+
+      if (data.useTemporaryPassword) {
+        generatedTemporaryPassword = generateStrongTemporaryPassword(16);
+        rawPassword = generatedTemporaryPassword;
+        mustChangePassword = true;
+      } else if (!rawPassword || rawPassword.length < 8) {
         throw ApiError.badRequest(
           "A password of at least 8 characters is required when creating a teacher login account."
         );
       }
 
-      const passwordHash = await bcrypt.hash(data.password, 12);
+      const passwordHash = await bcrypt.hash(rawPassword, 12);
 
       const [userResult] = await conn.query(
         `INSERT INTO users (
-           academy_id, name, email, phone, password_hash, role, is_active
+           academy_id, name, email, phone, password_hash, role, must_change_password, is_active
          ) VALUES (
-           :academyId, :name, :email, :phone, :passwordHash, 'teacher', TRUE
+           :academyId, :name, :email, :phone, :passwordHash, 'teacher', :mustChangePassword, TRUE
          )`,
         {
           academyId,
@@ -173,6 +182,7 @@ export async function createTeacher(academyId, data, currentUserId = null) {
           email: data.email,
           phone,
           passwordHash,
+          mustChangePassword,
         }
       );
       userId = userResult.insertId;
@@ -220,7 +230,14 @@ export async function createTeacher(academyId, data, currentUserId = null) {
     createdTeacherId = teacherId;
   });
 
-  return await getTeacherById(academyId, createdTeacherId);
+  const teacher = await getTeacherById(academyId, createdTeacherId);
+  if (generatedTemporaryPassword) {
+    return {
+      ...teacher,
+      temporaryPassword: generatedTemporaryPassword,
+    };
+  }
+  return teacher;
 }
 
 // ============================================================================

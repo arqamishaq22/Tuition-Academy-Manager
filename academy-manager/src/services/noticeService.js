@@ -6,6 +6,7 @@ export const noticeService = {
   createNotice: (data) => api.post("/notices", data),
   updateNotice: (id, data) => api.put(`/notices/${id}`, data),
   deleteNotice: (id) => api.delete(`/notices/${id}`),
+  togglePin: (id, data) => api.patch(`/notices/${id}/pin`, data),
 };
 
 export default noticeService;

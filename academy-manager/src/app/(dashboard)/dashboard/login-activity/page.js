@@ -29,6 +29,7 @@ import { dashboardService } from "@/services/dashboardService";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
+import { AccessDeniedCard } from "@/components/ui/AccessDeniedCard";
 import { cn } from "@/lib/utils";
 
 const ROLE_STYLES = {
@@ -75,23 +76,35 @@ export default function LoginActivityPage() {
   const [currentlySignedIn, setCurrentlySignedIn] = useState(0);
   const [activeUsers, setActiveUsers] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [loadErrorStatus, setLoadErrorStatus] = useState(null);
 
   // Filters
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [page, setPage] = useState(1);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   const fetchActivities = useCallback(async () => {
     if (!user || user.role !== "owner") return;
     setLoading(true);
+    setLoadError("");
+    setLoadErrorStatus(null);
     try {
       const res = await dashboardService.getLoginActivity({
         page,
         limit: 20,
         role: roleFilter || undefined,
         date: dateFilter || undefined,
-        search: search.trim() || undefined,
+        search: debouncedSearch || undefined,
       });
 
       if (res?.data) {
@@ -101,25 +114,29 @@ export default function LoginActivityPage() {
         setActiveUsers(res.data.activeUsers || 0);
       }
     } catch (err) {
-      console.error("Failed to fetch login activity:", err);
-      showError(err?.message || "Failed to load portal login activity.");
+      const msg = err?.message || "Failed to load portal login activity.";
+      setLoadError(msg);
+      setLoadErrorStatus(err?.status || null);
+      showError(msg);
     } finally {
       setLoading(false);
     }
-  }, [user, page, roleFilter, dateFilter, search, showError]);
+  }, [user, page, roleFilter, dateFilter, debouncedSearch, showError]);
 
   useEffect(() => {
     let ignore = false;
     async function loadData() {
       if (!authLoading && user && user.role === "owner") {
         setLoading(true);
+        setLoadError("");
+        setLoadErrorStatus(null);
         try {
           const res = await dashboardService.getLoginActivity({
             page,
             limit: 20,
             role: roleFilter || undefined,
             date: dateFilter || undefined,
-            search: search.trim() || undefined,
+            search: debouncedSearch || undefined,
           });
           if (!ignore && res?.data) {
             setActivities(res.data.items || []);
@@ -129,8 +146,10 @@ export default function LoginActivityPage() {
           }
         } catch (err) {
           if (!ignore) {
-            console.error("Failed to fetch login activity:", err);
-            showError(err?.message || "Failed to load portal login activity.");
+            const msg = err?.message || "Failed to load portal login activity.";
+            setLoadError(msg);
+            setLoadErrorStatus(err?.status || null);
+            showError(msg);
           }
         } finally {
           if (!ignore) setLoading(false);
@@ -141,23 +160,18 @@ export default function LoginActivityPage() {
     return () => {
       ignore = true;
     };
-  }, [authLoading, user, page, roleFilter, dateFilter, search, showError]);
+  }, [authLoading, user, page, roleFilter, dateFilter, debouncedSearch, showError]);
 
-  // Authorization check: if not owner, display 403 screen
-  if (!authLoading && user && user.role !== "owner") {
+  // Authorization check: if not owner or API returns 403, display 403 screen
+  if ((!authLoading && user && user.role !== "owner") || loadErrorStatus === 403) {
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center p-6 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/10 text-rose-500 mb-4 ring-1 ring-rose-500/20">
-          <ShieldAlert className="h-8 w-8" />
-        </div>
-        <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 mb-2">Access Denied (403 Forbidden)</h2>
-        <p className="max-w-md text-sm text-slate-500 dark:text-slate-400 mb-6">
-          Portal Login Activity and audit trails are exclusively accessible to Academy Owners.
-        </p>
-        <Link href="/dashboard">
-          <Button variant="primary">Return to Dashboard</Button>
-        </Link>
-      </div>
+      <AccessDeniedCard
+        title="Access Denied (403 Forbidden)"
+        message={
+          loadError ||
+          "Portal Login Activity and audit trails are exclusively accessible to Academy Owners."
+        }
+      />
     );
   }
 
@@ -363,6 +377,15 @@ export default function LoginActivityPage() {
                       <td className="py-3.5 px-4"><div className="h-4 w-20 bg-slate-200 dark:bg-slate-800 rounded" /></td>
                     </tr>
                   ))
+                ) : loadError ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center space-y-2">
+                      <p className="text-rose-500 font-medium">{loadError}</p>
+                      <Button variant="outline" size="sm" onClick={() => fetchActivities()}>
+                        Retry
+                      </Button>
+                    </td>
+                  </tr>
                 ) : activities.length > 0 ? (
                   activities.map((item) => {
                     const roleCfg = ROLE_STYLES[item.role?.toLowerCase()] || {

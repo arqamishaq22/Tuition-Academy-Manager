@@ -11,6 +11,9 @@ import {
   CalendarCheck,
   Wallet,
   Award,
+  BarChart3,
+  Megaphone,
+  MessageCircle,
   Settings,
   LogOut,
   ChevronLeft,
@@ -27,6 +30,9 @@ export const navItems = [
   { label: "Attendance", href: "/attendance", icon: CalendarCheck },
   { label: "Fees", href: "/fees", icon: Wallet },
   { label: "Results", href: "/results", icon: Award },
+  { label: "Notices", href: "/notices", icon: Megaphone },
+  { label: "Reminders", href: "/reminders", icon: MessageCircle },
+  { label: "Reports", href: "/reports", icon: BarChart3 },
   { label: "Settings", href: "/settings", icon: Settings },
 ];
 

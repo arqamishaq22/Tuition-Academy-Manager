@@ -29,6 +29,9 @@ const pageTitles = {
   "/attendance": "Daily Attendance",
   "/fees": "Fee Management",
   "/results": "Exams & Results",
+  "/notices": "Notices & Announcements",
+  "/reminders": "Reminders Center",
+  "/reports": "Reports & Analytics",
   "/settings": "Academy Settings",
 };
 
@@ -122,16 +125,16 @@ export function Topbar({ onMenuClick }) {
         <div className="flex flex-col">
           <div className="flex items-center space-x-2">
             <span className="font-heading text-sm sm:text-base font-extrabold tracking-tight text-white drop-shadow-xs truncate max-w-[160px] sm:max-w-none">
-              {academy?.name || "Lahore Leads Academy"}
+              {academy?.name || "Academy Manager"}
             </span>
             <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-              Student Portal
+              {user?.role === "parent" ? "Parent Portal" : "Academy Portal"}
             </span>
           </div>
           <span className="hidden md:flex items-center space-x-1.5 text-[11px] text-blue-200/75 font-medium">
             <span className="text-white/80 font-semibold">{pageTitle}</span>
             <span>•</span>
-            <span>Academic Session 2026</span>
+            <span>Academic Session {new Date().getFullYear()}</span>
           </span>
         </div>
       </div>
@@ -168,24 +171,15 @@ export function Topbar({ onMenuClick }) {
           {mobileSearchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
         </button>
 
-        {/* Live Status Pill (University Portal Style) */}
-        <div className="hidden lg:flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">
-          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Live Demo</span>
-        </div>
-
-        {/* Notification Bell with pulsing indicator */}
-        <button
+        {/* Notification Bell link to Notices */}
+        <Link
+          href="/notices"
           className="relative rounded-xl p-2 text-blue-100 hover:bg-white/10 hover:text-white cursor-pointer transition-colors"
-          aria-label="Notifications"
-          title="Notifications"
+          aria-label="Notices"
+          title="Notices & Announcements"
         >
           <Bell className="h-4 w-4" />
-          <span className="absolute top-1.5 right-1.5 flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500 ring-2 ring-[#0F1E36]" />
-          </span>
-        </button>
+        </Link>
 
         {/* Theme Toggle styled for the navy navbar */}
         <ThemeToggle className="border-white/15 bg-white/10 text-white hover:bg-white/20 dark:border-white/10 dark:bg-white/5" />

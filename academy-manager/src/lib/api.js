@@ -8,10 +8,17 @@
  */
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api/v1";
+const PUBLIC_AUTH_ENDPOINTS = [
+  "/auth/login",
+  "/auth/parent-login",
+  "/auth/signup",
+  "/auth/refresh",
+];
 
 let inMemoryToken = null;
 let refreshPromise = null;
 let onAuthFailureCallback = null;
+let onMustChangePasswordCallback = null;
 
 export class ApiError extends Error {
   constructor(message, status, code, fieldErrors = [], raw = null) {
@@ -41,6 +48,14 @@ export function setOnAuthFailure(callback) {
   onAuthFailureCallback = callback;
 }
 
+export function setOnMustChangePassword(callback) {
+  onMustChangePasswordCallback = callback;
+}
+
+function isPublicAuthEndpoint(endpoint = "") {
+  return PUBLIC_AUTH_ENDPOINTS.some((path) => endpoint.includes(path));
+}
+
 /**
  * Serializes query parameters into a URLSearchParams string
  */
@@ -63,7 +78,7 @@ function buildQueryString(params) {
 /**
  * Attempts to refresh the access token using the HTTP-only refresh cookie
  */
-async function refreshAccessToken() {
+async function refreshAccessToken(isBootstrap = false) {
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = (async () => {
@@ -89,7 +104,11 @@ async function refreshAccessToken() {
     } catch (err) {
       setAccessToken(null);
       if (onAuthFailureCallback) {
-        onAuthFailureCallback();
+        onAuthFailureCallback({
+          reason: isBootstrap ? "bootstrap_failed" : "session_expired",
+          isBootstrap,
+          status: 401,
+        });
       }
       throw err;
     } finally {
@@ -143,8 +162,8 @@ async function request(endpoint, options = {}, isRetry = false) {
       ...customOptions,
     });
 
-    // Check for 401 TOKEN_EXPIRED and attempt single retry
-    if (response.status === 401 && !isRetry && !endpoint.includes("/auth/refresh") && !endpoint.includes("/auth/login")) {
+    // Check for 401 on protected endpoints and attempt token refresh or session expiry redirect
+    if (response.status === 401 && !isPublicAuthEndpoint(endpoint)) {
       let isTokenExpired = false;
       const clone = response.clone();
       try {
@@ -156,15 +175,22 @@ async function request(endpoint, options = {}, isRetry = false) {
         // Not JSON
       }
 
-      if (isTokenExpired) {
+      if (!isRetry && isTokenExpired) {
         try {
-          const newToken = await refreshAccessToken();
+          const newToken = await refreshAccessToken(false);
           // Retry original request with new token
           const retryHeaders = { ...headers, Authorization: `Bearer ${newToken}` };
           return await request(endpoint, { ...options, headers: retryHeaders }, true);
         } catch {
-          // Refresh failed, proceed to normal 401 error throw below
+          // refreshAccessToken already invoked onAuthFailureCallback; throw 401 ApiError below
+          throw new ApiError("Your session has expired. Please sign in again.", 401, "SESSION_EXPIRED");
         }
+      }
+
+      // Any other 401 (e.g. NO_TOKEN, INVALID_TOKEN, revoked session) -> force login redirect
+      setAccessToken(null);
+      if (onAuthFailureCallback) {
+        onAuthFailureCallback({ reason: "session_expired", isBootstrap: false, status: 401 });
       }
     }
 
@@ -172,11 +198,16 @@ async function request(endpoint, options = {}, isRetry = false) {
     if (responseType === "blob" || responseType === "text") {
       if (!response.ok) {
         let errorMsg = `Download failed with status ${response.status}`;
+        let errorCode = null;
         try {
           const errData = await response.json();
           errorMsg = errData.message || errorMsg;
+          errorCode = errData?.error?.code || null;
         } catch {}
-        throw new ApiError(errorMsg, response.status);
+        if (response.status === 403 && errorCode === "MUST_CHANGE_PASSWORD" && onMustChangePasswordCallback) {
+          onMustChangePasswordCallback();
+        }
+        throw new ApiError(errorMsg, response.status, errorCode);
       }
       return responseType === "blob" ? await response.blob() : await response.text();
     }
@@ -193,6 +224,9 @@ async function request(endpoint, options = {}, isRetry = false) {
       const message = responseData?.message || `Request failed with status ${status}`;
       const code = responseData?.error?.code || null;
       const fieldErrors = responseData?.error?.errors || responseData?.errors || [];
+      if (status === 403 && code === "MUST_CHANGE_PASSWORD" && onMustChangePasswordCallback) {
+        onMustChangePasswordCallback();
+      }
       throw new ApiError(message, status, code, fieldErrors, responseData);
     }
 

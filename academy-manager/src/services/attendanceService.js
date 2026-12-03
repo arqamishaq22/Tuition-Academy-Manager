@@ -16,6 +16,12 @@ export const attendanceService = {
   getDayHistory: (params = {}) =>
     api.get("/attendance/history/day", { params }), // { classId, date }
 
+  getMonthlyReport: (params = {}) =>
+    api.get("/attendance/report/monthly", { params }), // { classId, month, year }
+
+  getStudentAttendance: (studentId, params = {}) =>
+    api.get(`/attendance/student/${studentId}`, { params }), // { month, year }
+
   getAbsentees: (date) =>
     api.get("/attendance/absentees", { params: { date } }),
 

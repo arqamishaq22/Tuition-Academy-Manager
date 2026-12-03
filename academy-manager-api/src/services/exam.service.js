@@ -1362,12 +1362,12 @@ export async function exportResultsCsv(academyId, user, examId) {
         escapeCsv(st.studentName),
         escapeCsv(st.fatherName),
         ...subjectMarks,
-        st.totalMarks,
-        st.totalObtained,
-        `${st.percentage}%`,
-        escapeCsv(st.grade),
-        st.position,
-        escapeCsv(st.status.toUpperCase()),
+        st.totalMarks ?? "N/A",
+        st.totalObtained ?? "N/A",
+        st.percentage !== null && st.percentage !== undefined ? `${st.percentage}%` : "N/A",
+        escapeCsv(st.grade ?? "N/A"),
+        st.position ?? "N/A",
+        escapeCsv(st.status ? st.status.toUpperCase() : "N/A"),
       ].join(",")
     );
   }

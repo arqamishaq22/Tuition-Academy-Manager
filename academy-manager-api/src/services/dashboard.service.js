@@ -591,7 +591,32 @@ export async function getFeesDue(academyId, days = 7) {
  * @param {number} limit
  * @returns {Promise<Array<object>>}
  */
-export async function getRecentActivity(academyId, limit = 10) {
+export async function getRecentActivity(
+  academyId,
+  limit = 10,
+  user = null,
+  teacherScope = null
+) {
+  const isTeacher = user?.role === "teacher";
+  let resolvedScope = teacherScope;
+  if (isTeacher && !resolvedScope && user) {
+    resolvedScope = await getTeacherScope(user.id, academyId);
+  }
+
+  let scopeClause = "";
+  const params = { academyId, limit: Number(limit) };
+
+  if (isTeacher && user) {
+    const classIds = resolvedScope?.classIds || [];
+    params.userId = user.id;
+    if (classIds.length > 0) {
+      scopeClause = ` AND (al.user_id = :userId OR (al.entity IN ('attendance', 'class') AND al.entity_id IN (${classIds.join(",")})))`;
+    } else {
+      scopeClause = ` AND al.user_id = :userId`;
+    }
+    scopeClause += ` AND al.entity NOT IN ('payment', 'fee', 'settings', 'team')`;
+  }
+
   const sql = `
     SELECT 
       al.id,
@@ -607,12 +632,12 @@ export async function getRecentActivity(academyId, limit = 10) {
     LEFT JOIN users u ON al.user_id = u.id
     LEFT JOIN students s ON al.entity = 'student' AND al.entity_id = s.id
     LEFT JOIN classes c ON al.entity = 'class' AND al.entity_id = c.id
-    WHERE al.academy_id = :academyId
+    WHERE al.academy_id = :academyId ${scopeClause}
     ORDER BY al.id DESC
     LIMIT :limit
   `;
 
-  const rows = await query(sql, { academyId, limit: Number(limit) });
+  const rows = await query(sql, params);
 
   return rows.map((r) => ({
     id: r.id,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
@@ -35,6 +36,18 @@ import {
   GraduationCap,
   Loader2,
   RefreshCw,
+  ShieldCheck,
+  ShieldAlert,
+  KeyRound,
+  Copy,
+  CheckCircle2,
+  XCircle,
+  LogOut,
+  ExternalLink,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  Smartphone,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
@@ -42,12 +55,44 @@ import { Badge } from "@/components/ui/Badge";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Avatar } from "@/components/ui/Avatar";
 import { Modal } from "@/components/ui/Modal";
+import { AccessDeniedCard } from "@/components/ui/AccessDeniedCard";
 import { cn, formatPKR } from "@/lib/utils";
+import { ApiError } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
 import { useAuth } from "@/context/AuthContext";
 import { settingsService } from "@/services/settingsService";
 import { classService } from "@/services/classService";
 import { authService } from "@/services/authService";
+import { dashboardService } from "@/services/dashboardService";
+
+const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api/v1").replace(
+  /\/api\/v1\/?$/,
+  ""
+);
+
+function resolveMediaUrl(url) {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${API_ORIGIN}${url.startsWith("/") ? "" : "/"}${url}`;
+}
+
+function mapApiErrors(err) {
+  const fieldErrors = {};
+  const general = [];
+  if (err instanceof ApiError && Array.isArray(err.fieldErrors)) {
+    for (const fe of err.fieldErrors) {
+      if (fe?.field) {
+        fieldErrors[fe.field] = fe.message;
+      } else if (fe?.message) {
+        general.push(fe.message);
+      }
+    }
+  }
+  return {
+    fieldErrors,
+    generalError: general.length > 0 ? general.join(" ") : err?.message || "Request failed.",
+  };
+}
 
 const SETTINGS_SECTIONS = [
   { id: "account", label: "Owner Profile", icon: User },
@@ -56,13 +101,16 @@ const SETTINGS_SECTIONS = [
   { id: "classes", label: "Classes & Subjects", icon: BookOpen },
   { id: "team", label: "Team & Staff", icon: Users },
   { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "login-activity", label: "Login Activity", icon: ShieldCheck },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "billing", label: "Plan & Billing", icon: CreditCard },
 ];
 
 function SettingsContent() {
   const { theme, setTheme } = useTheme();
-  const { user, academy, setAcademy, updateUserData } = useAuth();
+  const { user, academy, loading: authLoading, updateUserData } = useAuth();
+  const isOwner = !authLoading && user?.role === "owner";
+  const canViewSettings = !authLoading && (user?.role === "owner" || user?.role === "staff");
   const toast = useToast();
   const showSuccess = useCallback(
     (title, msg) => {
@@ -231,11 +279,15 @@ function SettingsContent() {
 
   const [currentSettings, setCurrentSettings] = useState(savedSettings);
 
-  // Team & Classes live states
+  // Team, Plan & Classes live states
   const [teamList, setTeamList] = useState([]);
   const [classesList, setClassesList] = useState([]);
+  const [planDetails, setPlanDetails] = useState(null);
+  const [profileErrors, setProfileErrors] = useState({});
+  const [settingsError, setSettingsError] = useState("");
+  const [settingsErrorStatus, setSettingsErrorStatus] = useState(null);
 
-  // New team member modal state
+  // New team member modal & one-time credential dialog state
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [isInviting, setIsInviting] = useState(false);
   const [inviteForm, setInviteForm] = useState({
@@ -244,8 +296,29 @@ function SettingsContent() {
     phone: "",
     role: "teacher",
     subject: "",
+    qualification: "",
+    salary: "",
   });
   const [inviteErrors, setInviteErrors] = useState({});
+  const [inviteGeneralError, setInviteGeneralError] = useState("");
+  const [createdStaffCredentials, setCreatedStaffCredentials] = useState(null);
+  const [copiedStaffPassword, setCopiedStaffPassword] = useState(false);
+  const [updatingTeamId, setUpdatingTeamId] = useState(null);
+  const [deletingMember, setDeletingMember] = useState(null);
+  const [isDeletingMember, setIsDeletingMember] = useState(false);
+
+  // Login Activity section states (Owner only)
+  const [loginActivities, setLoginActivities] = useState([]);
+  const [loginPagination, setLoginPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const [currentlySignedIn, setCurrentlySignedIn] = useState(0);
+  const [activeLoginUsers, setActiveLoginUsers] = useState(0);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState("");
+  const [loginSearch, setLoginSearch] = useState("");
+  const [debouncedLoginSearch, setDebouncedLoginSearch] = useState("");
+  const [loginRoleFilter, setLoginRoleFilter] = useState("");
+  const [loginDateFilter, setLoginDateFilter] = useState("");
+  const [loginPage, setLoginPage] = useState(1);
 
   // New class modal state
   const [isAddClassModalOpen, setIsAddClassModalOpen] = useState(false);
@@ -257,19 +330,29 @@ function SettingsContent() {
     subjects: "",
   });
 
-  // Fetch live settings and team from API
+  // Fetch live settings, plan details, and team from API
   const loadAllSettings = useCallback(async (showLoading = false) => {
+    if (!canViewSettings) {
+      setIsLoading(false);
+      return;
+    }
     if (showLoading) {
       setIsLoading(true);
     }
+    setSettingsError("");
+    setSettingsErrorStatus(null);
     try {
-      const [settingsRes, teamRes, classesRes] = await Promise.all([
+      const [settingsRes, planRes, teamRes, classesRes] = await Promise.all([
         settingsService.getSettings(),
+        settingsService.getPlan().catch(() => ({ data: null })),
         settingsService.getTeam().catch(() => ({ data: [] })),
         classService.getClasses({ limit: 100 }).catch(() => ({ data: { classes: [] } })),
       ]);
 
       const sData = settingsRes.data;
+      const pData = planRes?.data || null;
+      setPlanDetails(pData);
+
       const initial = {
         profile: {
           name: sData.profile?.name || "",
@@ -292,11 +375,13 @@ function SettingsContent() {
           absentAlerts: Boolean(sData.notifications?.absentAlerts ?? true),
           weeklyReports: Boolean(sData.notifications?.weeklyReports ?? false),
         },
-        plan: sData.plan || {
-          currentPlan: "free_pilot",
-          currentStudents: 0,
-          maxStudents: 50,
-          usagePercent: 0,
+        plan: {
+          currentPlan: pData?.currentPlan || sData.plan?.currentPlan || "free_pilot",
+          currentStudents: pData?.currentStudents ?? sData.plan?.currentStudents ?? 0,
+          maxStudents: pData?.studentLimit ?? sData.plan?.maxStudents ?? 50,
+          usagePercent: pData?.usagePercent ?? sData.plan?.usagePercent ?? 0,
+          remainingSlots: pData?.remainingSlots ?? null,
+          isLimitReached: Boolean(pData?.isLimitReached ?? sData.plan?.isLimitReached),
         },
       };
 
@@ -305,11 +390,58 @@ function SettingsContent() {
       setTeamList(teamRes.data?.team || teamRes.data || []);
       setClassesList(classesRes.data?.classes || classesRes.data || []);
     } catch (err) {
-      showError(err.message || "Failed to load settings.");
+      setSettingsError(err?.message || "Failed to load settings.");
+      setSettingsErrorStatus(err?.status || null);
+      showError(err?.message || "Failed to load settings.");
     } finally {
       setIsLoading(false);
     }
-  }, [showError]);
+  }, [canViewSettings, showError]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedLoginSearch(loginSearch.trim());
+      setLoginPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [loginSearch]);
+
+  const fetchLoginActivity = useCallback(async () => {
+    if (!isOwner || activeSection !== "login-activity") return;
+    setLoginLoading(true);
+    setLoginError("");
+    try {
+      const res = await dashboardService.getLoginActivity({
+        page: loginPage,
+        limit: 15,
+        role: loginRoleFilter || undefined,
+        date: loginDateFilter || undefined,
+        search: debouncedLoginSearch || undefined,
+      });
+      if (res?.data) {
+        setLoginActivities(res.data.items || []);
+        setLoginPagination(res.data.pagination || { page: 1, limit: 15, total: 0, totalPages: 1 });
+        setCurrentlySignedIn(res.data.currentlySignedIn || 0);
+        setActiveLoginUsers(res.data.activeUsers || 0);
+      }
+    } catch (err) {
+      setLoginError(err?.message || "Failed to load portal login activity.");
+    } finally {
+      setLoginLoading(false);
+    }
+  }, [isOwner, activeSection, loginPage, loginRoleFilter, loginDateFilter, debouncedLoginSearch]);
+
+  useEffect(() => {
+    let ignore = false;
+    Promise.resolve().then(() => {
+      if (!ignore) {
+        fetchLoginActivity();
+      }
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [fetchLoginActivity]);
 
   useEffect(() => {
     let isMounted = true;
@@ -335,23 +467,27 @@ function SettingsContent() {
 
   // Save changes handler
   const handleSaveChanges = async () => {
+    if (!isOwner) {
+      showError("Owner Only", "Only the academy owner can update academy settings.");
+      return;
+    }
     setIsSaving(true);
+    setProfileErrors({});
     try {
       // 1. Profile update if changed
       if (JSON.stringify(savedSettings.profile) !== JSON.stringify(currentSettings.profile)) {
         const updatedProf = await settingsService.updateProfile({
-          name: currentSettings.profile.name,
-          address: currentSettings.profile.address,
-          city: currentSettings.profile.city,
-          phone: currentSettings.profile.phone,
-          email: currentSettings.profile.email,
+          name: currentSettings.profile.name.trim(),
+          address: currentSettings.profile.address?.trim() || null,
+          city: currentSettings.profile.city?.trim() || "Lahore",
+          phone: currentSettings.profile.phone?.trim() || null,
+          email: currentSettings.profile.email?.trim() || null,
         });
-        if (setAcademy) {
-          setAcademy((prev) => ({
-            ...prev,
-            name: updatedProf.data?.name || currentSettings.profile.name,
+        if (updateUserData) {
+          updateUserData(null, {
+            name: updatedProf.data?.name || currentSettings.profile.name.trim(),
             city: updatedProf.data?.city || currentSettings.profile.city,
-          }));
+          });
         }
       }
 
@@ -373,7 +509,9 @@ function SettingsContent() {
       setSavedSettings(JSON.parse(JSON.stringify(currentSettings)));
       showSuccess("Settings Saved", "Your academy preferences have been successfully updated.");
     } catch (err) {
-      showError(err.message || "Failed to save settings.");
+      const mapped = mapApiErrors(err);
+      setProfileErrors(mapped.fieldErrors);
+      showError(mapped.generalError || "Failed to save settings.");
     } finally {
       setIsSaving(false);
     }
@@ -381,12 +519,17 @@ function SettingsContent() {
 
   // Discard changes handler
   const handleDiscardChanges = () => {
+    setProfileErrors({});
     setCurrentSettings(JSON.parse(JSON.stringify(savedSettings)));
     showInfo("Changes Discarded", "Reverted uncommitted changes.");
   };
 
   // Logo File Upload
   const handleLogoFileChange = async (e) => {
+    if (!isOwner) {
+      showError("Owner Only", "Only the academy owner can change the academy logo.");
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -407,8 +550,8 @@ function SettingsContent() {
         ...prev,
         profile: { ...prev.profile, logoUrl: newLogoUrl },
       }));
-      if (setAcademy) {
-        setAcademy((prev) => ({ ...prev, logoUrl: newLogoUrl }));
+      if (updateUserData) {
+        updateUserData(null, { logoUrl: newLogoUrl });
       }
       showSuccess("Logo Uploaded", "Academy crest updated successfully.");
     } catch (err) {
@@ -459,55 +602,131 @@ function SettingsContent() {
   // Invite Team Member
   const handleInviteMember = async (e) => {
     e.preventDefault();
+    if (!isOwner || isInviting) return;
     setInviteErrors({});
+    setInviteGeneralError("");
 
-    if (!inviteForm.name.trim()) {
-      setInviteErrors({ name: "Name is required" });
-      return;
+    const errs = {};
+    if (inviteForm.name.trim().length < 3) {
+      errs.name = "Name must be at least 3 characters.";
     }
     if (!inviteForm.email.trim()) {
-      setInviteErrors({ email: "Email is required" });
-      return;
+      errs.email = "Email is required.";
     }
-    if (!inviteForm.phone.trim()) {
-      setInviteErrors({ phone: "Phone number is required" });
+    if (inviteForm.phone.trim().length < 10) {
+      errs.phone = "Phone number must be at least 10 digits.";
+    }
+    if (Object.keys(errs).length > 0) {
+      setInviteErrors(errs);
       return;
     }
 
     setIsInviting(true);
     try {
-      await settingsService.inviteTeamMember({
+      const roleVal = inviteForm.role.toLowerCase() === "staff" ? "staff" : "teacher";
+      const res = await settingsService.inviteTeamMember({
         name: inviteForm.name.trim(),
         email: inviteForm.email.trim(),
         phone: inviteForm.phone.trim(),
-        role: inviteForm.role.toLowerCase() === "staff" ? "staff" : "teacher",
-        subject: inviteForm.subject.trim() || null,
+        role: roleVal,
+        subject: roleVal === "teacher" ? inviteForm.subject.trim() || null : null,
+        qualification: roleVal === "teacher" ? inviteForm.qualification.trim() || null : null,
+        salary: roleVal === "teacher" && inviteForm.salary !== "" ? Number(inviteForm.salary) : null,
       });
 
-      showSuccess("Invitation Sent", `${inviteForm.name} added to academy staff.`);
+      const invitedUser = res?.data?.user;
+      const tempPass = res?.data?.temporaryPassword;
+      const invLink = res?.data?.inviteLink;
+
+      showSuccess("Staff Invited", `${inviteForm.name.trim()} added to academy staff.`);
       setIsInviteModalOpen(false);
-      setInviteForm({ name: "", email: "", phone: "", role: "teacher", subject: "" });
+      setInviteForm({
+        name: "",
+        email: "",
+        phone: "",
+        role: "teacher",
+        subject: "",
+        qualification: "",
+        salary: "",
+      });
+
+      if (tempPass) {
+        setCopiedStaffPassword(false);
+        setCreatedStaffCredentials({
+          name: invitedUser?.name || inviteForm.name.trim(),
+          email: invitedUser?.email || inviteForm.email.trim(),
+          phone: invitedUser?.phone || inviteForm.phone.trim(),
+          role: invitedUser?.role || roleVal,
+          temporaryPassword: tempPass,
+          inviteLink: invLink || null,
+        });
+      }
+
       const teamRes = await settingsService.getTeam();
       setTeamList(teamRes.data?.team || teamRes.data || []);
     } catch (err) {
-      if (err.fieldErrors) setInviteErrors(err.fieldErrors);
-      showError(err.message || "Failed to invite team member.");
+      const mapped = mapApiErrors(err);
+      setInviteErrors(mapped.fieldErrors);
+      setInviteGeneralError(mapped.generalError);
+      if (Object.keys(mapped.fieldErrors).length === 0) {
+        showError(mapped.generalError || "Failed to invite team member.");
+      }
     } finally {
       setIsInviting(false);
     }
   };
 
-  // Remove Team Member
-  const handleRemoveMember = async (id) => {
-    if (!window.confirm("Are you sure you want to remove this staff member?")) return;
+  // Toggle Team Member Active Status or Role
+  const handleUpdateMember = async (member, patchData) => {
+    if (!isOwner || updatingTeamId) return;
+    const memberId = member.id || member.user_id;
+    setUpdatingTeamId(memberId);
     try {
-      await settingsService.deleteTeamMember(id);
-      showSuccess("Staff Removed", "Team member access revoked.");
-      setTeamList((prev) => prev.filter((m) => m.id !== id && m.user_id !== id));
+      const res = await settingsService.updateTeamMember(memberId, patchData);
+      showSuccess("Staff Updated", res?.data?.message || `${member.name} updated.`);
+      const teamRes = await settingsService.getTeam();
+      setTeamList(teamRes.data?.team || teamRes.data || []);
     } catch (err) {
-      showError(err.message || "Failed to remove staff member.");
+      showError(err.message || "Failed to update team member.");
+    } finally {
+      setUpdatingTeamId(null);
     }
   };
+
+  // Remove Team Member
+  const handleConfirmRemoveMember = async () => {
+    if (!deletingMember || isDeletingMember || !isOwner) return;
+    const memberId = deletingMember.id || deletingMember.user_id;
+    setIsDeletingMember(true);
+    try {
+      await settingsService.deleteTeamMember(memberId);
+      showSuccess("Staff Removed", "Team member access revoked.");
+      setDeletingMember(null);
+      setTeamList((prev) => prev.filter((m) => m.id !== memberId && m.user_id !== memberId));
+    } catch (err) {
+      showError(err.message || "Failed to remove staff member.");
+    } finally {
+      setIsDeletingMember(false);
+    }
+  };
+
+  if (!authLoading && !canViewSettings) {
+    return (
+      <AccessDeniedCard
+        title="Access Denied (403 Forbidden)"
+        message="Academy settings are accessible only to Academy Owners and Staff."
+      />
+    );
+  }
+
+  if (settingsError && settingsErrorStatus === 403) {
+    return (
+      <AccessDeniedCard
+        title="Access Denied (403 Forbidden)"
+        message={settingsError}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 pb-28 md:pb-20">
@@ -621,7 +840,10 @@ function SettingsContent() {
                           {user?.email || "owner@academy.local"}
                         </p>
                         <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
-                          Academy: <span className="font-medium text-slate-700 dark:text-slate-300">{academy?.name || currentSettings.profile.name || "Bright Future Tuition Academy"}</span>
+                          Academy:{" "}
+                          <span className="font-medium text-slate-700 dark:text-slate-300">
+                            {academy?.name || currentSettings.profile.name || "Academy Manager"}
+                          </span>
                         </p>
                       </div>
                     </div>
@@ -798,6 +1020,13 @@ function SettingsContent() {
                   </p>
                 </div>
 
+                {!isOwner && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300 flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <span>Read-only mode: only the Academy Owner can update academy profile or logo.</span>
+                  </div>
+                )}
+
                 {/* Logo Upload Preview */}
                 <div className="flex items-center gap-4">
                   <input
@@ -811,26 +1040,28 @@ function SettingsContent() {
                     {currentSettings.profile.logoUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={currentSettings.profile.logoUrl}
+                        src={resolveMediaUrl(currentSettings.profile.logoUrl)}
                         alt="Academy Logo"
                         className="h-full w-full object-cover"
                       />
                     ) : (
                       <GraduationCap className="h-10 w-10" />
                     )}
-                    <button
-                      type="button"
-                      title="Change Logo"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={isUploadingLogo}
-                      className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-white text-slate-700 shadow-md hover:bg-slate-100 dark:bg-[#131A2E] dark:text-slate-200"
-                    >
-                      {isUploadingLogo ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Camera className="h-3.5 w-3.5" />
-                      )}
-                    </button>
+                    {isOwner && (
+                      <button
+                        type="button"
+                        title="Change Logo"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={isUploadingLogo}
+                        className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-white text-slate-700 shadow-md hover:bg-slate-100 dark:bg-[#131A2E] dark:text-slate-200"
+                      >
+                        {isUploadingLogo ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    )}
                   </div>
                   <div>
                     <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">
@@ -850,6 +1081,7 @@ function SettingsContent() {
                     </label>
                     <input
                       type="text"
+                      disabled={!isOwner}
                       value={currentSettings.profile.name}
                       onChange={(e) =>
                         setCurrentSettings({
@@ -857,8 +1089,12 @@ function SettingsContent() {
                           profile: { ...currentSettings.profile, name: e.target.value },
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px]"
+                      className={cn(
+                        "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px] disabled:opacity-60",
+                        profileErrors.name && "border-rose-500"
+                      )}
                     />
+                    {profileErrors.name && <p className="mt-1 text-xs text-rose-500">{profileErrors.name}</p>}
                   </div>
 
                   <div>
@@ -866,6 +1102,7 @@ function SettingsContent() {
                       Campus City
                     </label>
                     <select
+                      disabled={!isOwner}
                       value={currentSettings.profile.city}
                       onChange={(e) =>
                         setCurrentSettings({
@@ -873,7 +1110,7 @@ function SettingsContent() {
                           profile: { ...currentSettings.profile, city: e.target.value },
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px]"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px] disabled:opacity-60"
                     >
                       {[
                         "Lahore",
@@ -900,6 +1137,7 @@ function SettingsContent() {
                     </label>
                     <input
                       type="text"
+                      disabled={!isOwner}
                       placeholder="03XXXXXXXXX"
                       value={currentSettings.profile.phone}
                       onChange={(e) =>
@@ -908,8 +1146,12 @@ function SettingsContent() {
                           profile: { ...currentSettings.profile, phone: e.target.value },
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px]"
+                      className={cn(
+                        "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px] disabled:opacity-60",
+                        profileErrors.phone && "border-rose-500"
+                      )}
                     />
+                    {profileErrors.phone && <p className="mt-1 text-xs text-rose-500">{profileErrors.phone}</p>}
                   </div>
 
                   <div>
@@ -918,6 +1160,7 @@ function SettingsContent() {
                     </label>
                     <input
                       type="email"
+                      disabled={!isOwner}
                       placeholder="contact@academy.edu.pk"
                       value={currentSettings.profile.email}
                       onChange={(e) =>
@@ -926,8 +1169,12 @@ function SettingsContent() {
                           profile: { ...currentSettings.profile, email: e.target.value },
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px]"
+                      className={cn(
+                        "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px] disabled:opacity-60",
+                        profileErrors.email && "border-rose-500"
+                      )}
                     />
+                    {profileErrors.email && <p className="mt-1 text-xs text-rose-500">{profileErrors.email}</p>}
                   </div>
 
                   <div className="sm:col-span-2">
@@ -936,6 +1183,7 @@ function SettingsContent() {
                     </label>
                     <input
                       type="text"
+                      disabled={!isOwner}
                       placeholder="Street address, sector, or block..."
                       value={currentSettings.profile.address}
                       onChange={(e) =>
@@ -944,24 +1192,26 @@ function SettingsContent() {
                           profile: { ...currentSettings.profile, address: e.target.value },
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px]"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px] disabled:opacity-60"
                     />
                   </div>
                 </div>
 
-                <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleSaveChanges}
-                    disabled={isSaving}
-                    isLoading={isSaving}
-                    leftIcon={Save}
-                    className="min-h-[44px]"
-                  >
-                    Save Profile
-                  </Button>
-                </div>
+                {isOwner && (
+                  <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={handleSaveChanges}
+                      disabled={isSaving}
+                      isLoading={isSaving}
+                      leftIcon={Save}
+                      className="min-h-[44px]"
+                    >
+                      Save Profile
+                    </Button>
+                  </div>
+                )}
               </Card>
             )}
 
@@ -977,12 +1227,20 @@ function SettingsContent() {
                   </p>
                 </div>
 
+                {!isOwner && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300 flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <span>Read-only mode: only the Academy Owner can update fee policies and templates.</span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Standard Due Day of Each Month
                     </label>
                     <select
+                      disabled={!isOwner}
                       value={String(currentSettings.fees.feeDueDay)}
                       onChange={(e) =>
                         setCurrentSettings({
@@ -990,7 +1248,7 @@ function SettingsContent() {
                           fees: { ...currentSettings.fees, feeDueDay: Number(e.target.value) },
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px]"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-[44px] disabled:opacity-60"
                     >
                       <option value="5">5th of every month</option>
                       <option value="10">10th of every month</option>
@@ -1008,7 +1266,7 @@ function SettingsContent() {
                     <div className="flex items-center gap-3">
                       <input
                         type="number"
-                        disabled={!currentSettings.fees.lateFeeEnabled}
+                        disabled={!isOwner || !currentSettings.fees.lateFeeEnabled}
                         value={currentSettings.fees.lateFeeAmount}
                         onChange={(e) =>
                           setCurrentSettings({
@@ -1025,7 +1283,9 @@ function SettingsContent() {
                       {/* Animated Switch for Late Fee */}
                       <button
                         type="button"
+                        disabled={!isOwner}
                         onClick={() =>
+                          isOwner &&
                           setCurrentSettings({
                             ...currentSettings,
                             fees: {
@@ -1035,7 +1295,7 @@ function SettingsContent() {
                           })
                         }
                         className={cn(
-                          "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none",
+                          "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed",
                           currentSettings.fees.lateFeeEnabled ? "bg-primary-600" : "bg-slate-300 dark:bg-slate-700"
                         )}
                       >
@@ -1057,6 +1317,7 @@ function SettingsContent() {
                   </label>
                   <textarea
                     rows={3}
+                    disabled={!isOwner}
                     value={currentSettings.fees.reminderTemplate}
                     onChange={(e) =>
                       setCurrentSettings({
@@ -1064,26 +1325,28 @@ function SettingsContent() {
                         fees: { ...currentSettings.fees, reminderTemplate: e.target.value },
                       })
                     }
-                    className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs sm:text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 disabled:opacity-60"
                   />
                   <p className="mt-1 text-[11px] text-slate-400">
                     Allowed Variables: {"{student}"}, {"{amount}"}, {"{dueDate}"}, {"{month}"}, {"{academy}"}
                   </p>
                 </div>
 
-                <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleSaveChanges}
-                    disabled={isSaving}
-                    isLoading={isSaving}
-                    leftIcon={Save}
-                    className="min-h-[44px]"
-                  >
-                    Save Fee Policy
-                  </Button>
-                </div>
+                {isOwner && (
+                  <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={handleSaveChanges}
+                      disabled={isSaving}
+                      isLoading={isSaving}
+                      leftIcon={Save}
+                      className="min-h-[44px]"
+                    >
+                      Save Fee Policy
+                    </Button>
+                  </div>
+                )}
               </Card>
             )}
 
@@ -1155,26 +1418,39 @@ function SettingsContent() {
             {/* SECTION 4: TEAM & STAFF */}
             {activeSection === "team" && (
               <Card className="p-5 sm:p-6 border border-slate-200 dark:border-slate-800 space-y-5">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
                   <div>
                     <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-slate-100">
                       Faculty &amp; Staff Members
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Manage instructors and administrative access roles.
+                      Invite staff or teachers, manage portal access status, and assign roles.
                     </p>
                   </div>
 
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => setIsInviteModalOpen(true)}
-                    leftIcon={UserPlus}
-                    className="min-h-[44px]"
-                  >
-                    Invite Member
-                  </Button>
+                  {isOwner && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        setInviteErrors({});
+                        setInviteGeneralError("");
+                        setIsInviteModalOpen(true);
+                      }}
+                      leftIcon={UserPlus}
+                      className="min-h-[44px] self-start sm:self-auto"
+                    >
+                      Invite Member
+                    </Button>
+                  )}
                 </div>
+
+                {!isOwner && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300 flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <span>Only the Academy Owner can invite, edit, suspend, or remove team members.</span>
+                  </div>
+                )}
 
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
                   {teamList.length === 0 ? (
@@ -1182,40 +1458,103 @@ function SettingsContent() {
                       No staff members found.
                     </div>
                   ) : (
-                    teamList.map((member) => (
-                      <div
-                        key={member.id || member.user_id}
-                        className="flex items-center justify-between py-3.5 first:pt-0 last:pb-0"
-                      >
-                        <div className="flex items-center gap-3">
-                          <Avatar name={member.name} size="md" />
-                          <div>
-                            <h4 className="font-heading text-sm font-bold text-slate-900 dark:text-slate-100">
-                              {member.name}
-                            </h4>
-                            <p className="text-xs text-slate-500">
-                              {member.email} {member.phone ? `• ${member.phone}` : ""}
-                            </p>
+                    teamList.map((member) => {
+                      const memberId = member.id || member.user_id;
+                      const isSelf = Number(memberId) === Number(user?.id);
+                      const isUpdating = updatingTeamId === memberId;
+
+                      return (
+                        <div
+                          key={memberId}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4 first:pt-0 last:pb-0"
+                        >
+                          <div className="flex items-start gap-3">
+                            <Avatar name={member.name} size="md" />
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className="font-heading text-sm font-bold text-slate-900 dark:text-slate-100">
+                                  {member.name}
+                                </h4>
+                                <Badge
+                                  variant={member.isActive !== false ? "success" : "danger"}
+                                  className="text-[10px]"
+                                >
+                                  {member.isActive !== false ? "Active" : "Inactive"}
+                                </Badge>
+                                {isSelf && (
+                                  <Badge variant="neutral" className="text-[10px]">
+                                    You
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500">
+                                {member.email} {member.phone ? `• ${member.phone}` : ""}
+                              </p>
+                              {member.teacherProfile && (
+                                <p className="text-[11px] text-slate-400 mt-0.5">
+                                  Subject: {member.teacherProfile.subject || "General"}
+                                  {member.teacherProfile.qualification
+                                    ? ` • ${member.teacherProfile.qualification}`
+                                    : ""}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isOwner ? (
+                              <>
+                                <select
+                                  value={member.role}
+                                  disabled={isUpdating || isSelf}
+                                  onChange={(e) => handleUpdateMember(member, { role: e.target.value })}
+                                  className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium capitalize disabled:opacity-60"
+                                >
+                                  <option value="owner">Owner</option>
+                                  <option value="staff">Staff</option>
+                                  <option value="teacher">Teacher</option>
+                                </select>
+
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={isUpdating || isSelf}
+                                  onClick={() =>
+                                    handleUpdateMember(member, { isActive: member.isActive === false })
+                                  }
+                                  className="h-8 text-xs px-2.5"
+                                >
+                                  {isUpdating ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : member.isActive !== false ? (
+                                    "Deactivate"
+                                  ) : (
+                                    "Activate"
+                                  )}
+                                </Button>
+
+                                {member.role !== "owner" && (
+                                  <button
+                                    type="button"
+                                    disabled={isUpdating}
+                                    onClick={() => setDeletingMember(member)}
+                                    title="Remove member"
+                                    className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <Badge variant="info" className="text-xs capitalize">
+                                {member.role}
+                              </Badge>
+                            )}
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-3">
-                          <Badge variant="info" className="text-xs capitalize">
-                            {member.role}
-                          </Badge>
-
-                          {member.role !== "owner" && (
-                            <button
-                              onClick={() => handleRemoveMember(member.id || member.user_id)}
-                              title="Remove member"
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </Card>
@@ -1232,6 +1571,13 @@ function SettingsContent() {
                     Enable or disable automated system messages and alerts.
                   </p>
                 </div>
+
+                {!isOwner && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300 flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <span>Read-only mode: only the Academy Owner can update notification settings.</span>
+                  </div>
+                )}
 
                 <div className="space-y-4">
                   {[
@@ -1267,7 +1613,9 @@ function SettingsContent() {
                         {/* Animated Switch */}
                         <button
                           type="button"
+                          disabled={!isOwner}
                           onClick={() =>
+                            isOwner &&
                             setCurrentSettings({
                               ...currentSettings,
                               notifications: {
@@ -1277,7 +1625,7 @@ function SettingsContent() {
                             })
                           }
                           className={cn(
-                            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none min-h-[24px]",
+                            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none min-h-[24px] disabled:opacity-60 disabled:cursor-not-allowed",
                             isChecked ? "bg-primary-600" : "bg-slate-300 dark:bg-slate-700"
                           )}
                         >
@@ -1293,19 +1641,246 @@ function SettingsContent() {
                   })}
                 </div>
 
-                <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleSaveChanges}
-                    disabled={isSaving}
-                    isLoading={isSaving}
-                    leftIcon={Save}
-                    className="min-h-[44px]"
-                  >
-                    Save Notification Preferences
-                  </Button>
+                {isOwner && (
+                  <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={handleSaveChanges}
+                      disabled={isSaving}
+                      isLoading={isSaving}
+                      leftIcon={Save}
+                      className="min-h-[44px]"
+                    >
+                      Save Notification Preferences
+                    </Button>
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {/* SECTION 5B: LOGIN ACTIVITY (OWNER ONLY) */}
+            {activeSection === "login-activity" && (
+              <Card className="p-5 sm:p-6 border border-slate-200 dark:border-slate-800 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                  <div>
+                    <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Portal Login Activity
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Real-time active sessions and authentication audit trail across owners, staff, teachers, and parents.
+                    </p>
+                  </div>
+
+                  {isOwner && (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={fetchLoginActivity}
+                        disabled={loginLoading}
+                        leftIcon={RefreshCw}
+                        className="text-xs"
+                      >
+                        Refresh
+                      </Button>
+                      <Link
+                        href="/dashboard/login-activity"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-semibold text-primary-600 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <span>Full View</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  )}
                 </div>
+
+                {!isOwner ? (
+                  <div className="py-10 text-center space-y-2">
+                    <ShieldAlert className="h-9 w-9 text-rose-500 mx-auto" />
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Owner Access Only
+                    </h4>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">
+                      Login activity audit logs and active session counts are restricted to the Academy Owner.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-950/20 p-3.5">
+                        <p className="text-[11px] font-medium text-slate-500">Currently Signed In</p>
+                        <p className="text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                          {currentlySignedIn} <span className="text-xs font-medium text-emerald-600">sessions</span>
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-teal-200/70 dark:border-teal-900/50 bg-teal-50/50 dark:bg-teal-950/20 p-3.5">
+                        <p className="text-[11px] font-medium text-slate-500">Active Unique Users</p>
+                        <p className="text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                          {activeLoginUsers}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 p-3.5">
+                        <p className="text-[11px] font-medium text-slate-500">Matching Events</p>
+                        <p className="text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                          {loginPagination.total}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <div className="relative flex-1">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                        <input
+                          type="text"
+                          value={loginSearch}
+                          onChange={(e) => setLoginSearch(e.target.value)}
+                          placeholder="Search user name or email..."
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 pl-8 pr-3 py-2 text-xs"
+                        />
+                      </div>
+                      <select
+                        value={loginRoleFilter}
+                        onChange={(e) => {
+                          setLoginRoleFilter(e.target.value);
+                          setLoginPage(1);
+                        }}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
+                      >
+                        <option value="">All Roles</option>
+                        <option value="owner">Owner</option>
+                        <option value="staff">Staff</option>
+                        <option value="teacher">Teacher</option>
+                        <option value="parent">Parent</option>
+                      </select>
+                      <input
+                        type="date"
+                        value={loginDateFilter}
+                        onChange={(e) => {
+                          setLoginDateFilter(e.target.value);
+                          setLoginPage(1);
+                        }}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs"
+                      />
+                    </div>
+
+                    {loginError ? (
+                      <div className="py-6 text-center space-y-2">
+                        <p className="text-xs text-rose-500">{loginError}</p>
+                        <Button variant="outline" size="sm" onClick={fetchLoginActivity}>
+                          Retry
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase text-[10px] font-semibold">
+                            <tr>
+                              <th className="py-2.5 px-3">User</th>
+                              <th className="py-2.5 px-3">Role</th>
+                              <th className="py-2.5 px-3">Event</th>
+                              <th className="py-2.5 px-3">Device / IP</th>
+                              <th className="py-2.5 px-3">Time</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {loginLoading ? (
+                              Array.from({ length: 4 }).map((_, idx) => (
+                                <tr key={`login-skel-${idx}`} className="animate-pulse">
+                                  <td className="py-3 px-3"><div className="h-4 w-28 bg-slate-200 dark:bg-slate-800 rounded" /></td>
+                                  <td className="py-3 px-3"><div className="h-4 w-14 bg-slate-200 dark:bg-slate-800 rounded" /></td>
+                                  <td className="py-3 px-3"><div className="h-4 w-16 bg-slate-200 dark:bg-slate-800 rounded" /></td>
+                                  <td className="py-3 px-3"><div className="h-4 w-24 bg-slate-200 dark:bg-slate-800 rounded" /></td>
+                                  <td className="py-3 px-3"><div className="h-4 w-20 bg-slate-200 dark:bg-slate-800 rounded" /></td>
+                                </tr>
+                              ))
+                            ) : loginActivities.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="py-8 text-center text-slate-400">
+                                  No login activities match your filters.
+                                </td>
+                              </tr>
+                            ) : (
+                              loginActivities.map((act) => {
+                                const isFailed = act.event === "failed_login";
+                                const isLogout = act.event === "logout";
+                                return (
+                                  <tr key={act.id}>
+                                    <td className="py-2.5 px-3">
+                                      <p className="font-semibold text-slate-900 dark:text-white">{act.userName}</p>
+                                      {act.userEmail && <p className="text-[10px] text-slate-400">{act.userEmail}</p>}
+                                    </td>
+                                    <td className="py-2.5 px-3 capitalize">
+                                      <Badge variant="neutral" className="text-[10px]">{act.role}</Badge>
+                                    </td>
+                                    <td className="py-2.5 px-3">
+                                      {isFailed ? (
+                                        <span className="inline-flex items-center gap-1 text-rose-600 font-semibold">
+                                          <XCircle className="h-3.5 w-3.5" /> Failed
+                                        </span>
+                                      ) : isLogout ? (
+                                        <span className="inline-flex items-center gap-1 text-slate-500 font-semibold">
+                                          <LogOut className="h-3.5 w-3.5" /> Logout
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 text-emerald-600 font-semibold">
+                                          <CheckCircle2 className="h-3.5 w-3.5" /> Login
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-slate-500">
+                                      <span className="flex items-center gap-1">
+                                        {act.device?.includes("iPhone") || act.device?.includes("Android") ? (
+                                          <Smartphone className="h-3 w-3" />
+                                        ) : (
+                                          <Laptop className="h-3 w-3" />
+                                        )}
+                                        <span>{act.device || "Unknown"}</span>
+                                      </span>
+                                      {act.ip && <span className="font-mono text-[10px] text-slate-400">{act.ip}</span>}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">
+                                      {act.time ? new Date(act.time).toLocaleString("en-PK", { dateStyle: "short", timeStyle: "short" }) : "—"}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {loginPagination.totalPages > 1 && (
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-xs text-slate-500">
+                          Page {loginPagination.page} of {loginPagination.totalPages}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={loginPage <= 1 || loginLoading}
+                            onClick={() => setLoginPage((p) => Math.max(1, p - 1))}
+                            leftIcon={ChevronLeft}
+                            className="h-8 text-xs"
+                          >
+                            Prev
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={loginPage >= loginPagination.totalPages || loginLoading}
+                            onClick={() => setLoginPage((p) => p + 1)}
+                            className="h-8 text-xs"
+                          >
+                            Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </Card>
             )}
 
@@ -1395,90 +1970,177 @@ function SettingsContent() {
             )}
 
             {/* SECTION 7: PLAN & BILLING */}
-            {activeSection === "billing" && (
-              <Card className="p-5 sm:p-6 border border-slate-200 dark:border-slate-800 space-y-6">
-                <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
-                  <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-slate-100">
-                    Subscription &amp; Capacity
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Manage your academy manager plan, active student limits, and features.
-                  </p>
-                </div>
+            {activeSection === "billing" && (() => {
+              const planKey = planDetails?.currentPlan || currentSettings.plan.currentPlan || "free_pilot";
+              const activeStudents = planDetails?.currentStudents ?? currentSettings.plan.currentStudents ?? 0;
+              const studentLimit = planDetails?.studentLimit ?? currentSettings.plan.maxStudents ?? 50;
+              const usagePercent = planDetails?.usagePercent ?? currentSettings.plan.usagePercent ?? 0;
+              const remainingSlots = planDetails?.remainingSlots ?? currentSettings.plan.remainingSlots;
+              const isLimitReached = Boolean(planDetails?.isLimitReached ?? currentSettings.plan.isLimitReached);
+              const plansList = Array.isArray(planDetails?.availablePlans) ? planDetails.availablePlans : [];
+              const currentPlanObj = plansList.find((p) => p.plan === planKey);
 
-                {/* Current Plan Card */}
-                <div className="rounded-2xl border-2 border-indigo-200 bg-gradient-to-br from-indigo-50/70 to-teal-50/50 p-5 dark:border-indigo-900/60 dark:from-indigo-950/30 dark:to-teal-950/20">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              return (
+                <Card className="p-5 sm:p-6 border border-slate-200 dark:border-slate-800 space-y-6">
+                  <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
+                    <h3 className="font-heading text-lg font-bold text-slate-900 dark:text-slate-100">
+                      Subscription Plan &amp; Student Limit
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Live active student quota and available subscription tiers from your academy plan.
+                    </p>
+                  </div>
+
+                  {isLimitReached && (
+                    <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-200 flex items-start gap-2.5">
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                      <div>
+                        <p className="font-bold">Student Limit Reached ({activeStudents} / {studentLimit})</p>
+                        <p className="mt-0.5 leading-relaxed">
+                          Your academy has reached the maximum allowed active students for the{" "}
+                          <span className="capitalize font-semibold">{planKey.replace("_", " ")}</span> plan. New student enrollments will return HTTP 402 until you upgrade your plan or archive inactive students.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Current Plan Card */}
+                  <div className="rounded-2xl border-2 border-indigo-200 bg-gradient-to-br from-indigo-50/70 to-teal-50/50 p-5 dark:border-indigo-900/60 dark:from-indigo-950/30 dark:to-teal-950/20">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-100 px-3 py-1 text-xs font-bold text-primary-700 dark:bg-primary-950/80 dark:text-primary-300 capitalize">
+                          <Sparkles className="h-3.5 w-3.5" /> {currentPlanObj?.name || planKey.replace("_", " ")} Plan
+                        </span>
+                        <h4 className="mt-2 font-heading text-xl font-bold text-slate-900 dark:text-slate-100">
+                          {currentPlanObj
+                            ? currentPlanObj.pricePkr === 0
+                              ? "Rs. 0 / Month (Pilot Trial)"
+                              : `${formatPKR(currentPlanObj.pricePkr)} / Month`
+                            : planKey === "free_pilot"
+                              ? "Rs. 0 / Month (Pilot Trial)"
+                              : "Active Subscription"}
+                        </h4>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                          {currentPlanObj?.description ||
+                            `Active student capacity: ${studentLimit === "Unlimited" ? "Unlimited students" : `up to ${studentLimit} active students`}.`}
+                        </p>
+                      </div>
+
+                      <div className="text-left sm:text-right">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                          Remaining Slots
+                        </p>
+                        <p
+                          className={cn(
+                            "text-xl font-extrabold",
+                            isLimitReached ? "text-rose-600" : "text-emerald-600 dark:text-emerald-400"
+                          )}
+                        >
+                          {remainingSlots !== null && remainingSlots !== undefined
+                            ? remainingSlots
+                            : studentLimit === "Unlimited"
+                              ? "Unlimited"
+                              : Math.max(0, Number(studentLimit) - Number(activeStudents))}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Usage Progress Bars */}
+                  <div className="space-y-4">
+                    <h4 className="font-heading text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Current Quota Utilization
+                    </h4>
+
                     <div>
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-100 px-3 py-1 text-xs font-bold text-primary-700 dark:bg-primary-950/80 dark:text-primary-300 capitalize">
-                        <Sparkles className="h-3.5 w-3.5" /> {currentSettings.plan.currentPlan.replace("_", " ")} Plan
-                      </span>
-                      <h4 className="mt-2 font-heading text-xl font-bold text-slate-900 dark:text-slate-100">
-                        {currentSettings.plan.currentPlan === "free_pilot" ? "Rs. 0 / Month (Pilot Trial)" : "Premium Plan"}
+                      <div className="flex justify-between text-xs font-semibold mb-1.5">
+                        <span>Enrolled Active Students</span>
+                        <span
+                          className={cn(
+                            isLimitReached
+                              ? "text-rose-600"
+                              : usagePercent >= 80
+                                ? "text-amber-600"
+                                : "text-primary-600"
+                          )}
+                        >
+                          {activeStudents} / {studentLimit} Students
+                          {studentLimit !== "Unlimited" ? ` (${usagePercent}%)` : ""}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-all",
+                            isLimitReached
+                              ? "bg-rose-600"
+                              : usagePercent >= 80
+                                ? "bg-amber-500"
+                                : "bg-primary-600"
+                          )}
+                          style={{
+                            width: `${studentLimit === "Unlimited" ? 100 : Math.min(100, usagePercent || 0)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                      <span>Active Classes in Academy</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{classesList.length} Batches</span>
+                    </div>
+                  </div>
+
+                  {/* Available Plans from Backend */}
+                  {plansList.length > 0 && (
+                    <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <h4 className="font-heading text-sm font-bold text-slate-900 dark:text-slate-100">
+                        Available Subscription Plans
                       </h4>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                        {currentSettings.plan.currentPlan === "free_pilot"
-                          ? "Complimentary access for coaching centers in Pakistan with up to 50 active students."
-                          : "Full access with advanced features and scalable capacity."}
-                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {plansList.map((tier) => {
+                          const isCurrent = tier.plan === planKey;
+                          return (
+                            <div
+                              key={tier.plan}
+                              className={cn(
+                                "rounded-xl border p-4 space-y-2",
+                                isCurrent
+                                  ? "border-primary-500 bg-primary-50/30 dark:bg-primary-950/20"
+                                  : "border-slate-200 dark:border-slate-800"
+                              )}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                                  {tier.name}
+                                </span>
+                                {isCurrent && <Badge variant="primary" className="text-[10px]">Current</Badge>}
+                              </div>
+                              <p className="text-lg font-extrabold text-primary-600 dark:text-primary-400">
+                                {tier.pricePkr === 0 ? "Free" : `${formatPKR(tier.pricePkr)}/mo`}
+                              </p>
+                              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                Limit: {tier.studentLimit === "Unlimited" ? "Unlimited Students" : `${tier.studentLimit} Active Students`}
+                              </p>
+                              <p className="text-[11px] text-slate-500 leading-relaxed">
+                                {tier.description}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() =>
-                        showInfo(
-                          "Upgrade Options",
-                          "Pro Plan starts at Rs. 3,500/month with unlimited students."
-                        )
-                      }
-                      className="self-start sm:self-auto min-h-[44px]"
-                    >
-                      <span>Upgrade Plan</span>
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Usage Progress Bars */}
-                <div className="space-y-4">
-                  <h4 className="font-heading text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Current Quota Utilization
-                  </h4>
-
-                  <div>
-                    <div className="flex justify-between text-xs font-semibold mb-1">
-                      <span>Enrolled Active Students</span>
-                      <span className="text-primary-600">
-                        {currentSettings.plan.currentStudents} / {currentSettings.plan.maxStudents} Students ({currentSettings.plan.usagePercent}%)
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-primary-600"
-                        style={{ width: `${Math.min(100, currentSettings.plan.usagePercent || 0)}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs font-semibold mb-1">
-                      <span>Active Classes</span>
-                      <span className="text-accent-600">{classesList.length} Batches</span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                      <div className="h-full rounded-full bg-accent-600" style={{ width: "40%" }} />
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            )}
+                  )}
+                </Card>
+              );
+            })()}
           </div>
         </div>
       )}
 
       {/* 3. Floating Unsaved Changes Warning Bar */}
       <AnimatePresence>
-        {hasUnsavedChanges && (
+        {isOwner && hasUnsavedChanges && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1583,11 +2245,18 @@ function SettingsContent() {
       {/* 5. MODAL: INVITE MEMBER */}
       <Modal
         isOpen={isInviteModalOpen}
-        onClose={() => setIsInviteModalOpen(false)}
+        onClose={() => !isInviting && setIsInviteModalOpen(false)}
         title="Invite Faculty or Staff Member"
         className="max-w-md"
       >
         <form onSubmit={handleInviteMember} className="space-y-3.5 pt-2">
+          {inviteGeneralError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{inviteGeneralError}</span>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
               Full Name <span className="text-rose-500">*</span>
@@ -1655,33 +2324,195 @@ function SettingsContent() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Primary Subject (Optional)
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. Physics"
-              value={inviteForm.subject}
-              onChange={(e) => setInviteForm({ ...inviteForm, subject: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-            />
-          </div>
+          {inviteForm.role === "teacher" && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Subject
+                </label>
+                <input
+                  type="text"
+                  placeholder="Physics"
+                  value={inviteForm.subject}
+                  onChange={(e) => setInviteForm({ ...inviteForm, subject: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Qualification
+                </label>
+                <input
+                  type="text"
+                  placeholder="M.Sc"
+                  value={inviteForm.qualification}
+                  onChange={(e) => setInviteForm({ ...inviteForm, qualification: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Salary (PKR)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="35000"
+                  value={inviteForm.salary}
+                  onChange={(e) => setInviteForm({ ...inviteForm, salary: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
             <Button
               type="button"
               variant="outline"
               size="sm"
+              disabled={isInviting}
               onClick={() => setIsInviteModalOpen(false)}
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="sm" isLoading={isInviting}>
+            <Button type="submit" variant="primary" size="sm" isLoading={isInviting} disabled={isInviting}>
               Invite Member
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* 6. ONE-TIME STAFF TEMPORARY PASSWORD DIALOG */}
+      <Modal
+        isOpen={Boolean(createdStaffCredentials)}
+        onClose={() => {
+          setCreatedStaffCredentials(null);
+          setCopiedStaffPassword(false);
+        }}
+        title="Staff Temporary Password"
+        className="max-w-md"
+      >
+        {createdStaffCredentials && (
+          <div className="space-y-4 pt-2 text-left">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200 flex items-start gap-2.5">
+              <KeyRound className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <p className="leading-relaxed">
+                <strong>Shown once only:</strong> Save or share this temporary password now. It is never stored in the frontend and cannot be retrieved again after closing this dialog.
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/70">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Staff Member:</span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {createdStaffCredentials.name} (<span className="capitalize">{createdStaffCredentials.role}</span>)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Login Email:</span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                  {createdStaffCredentials.email}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-slate-500 block">Temporary Password:</span>
+                  <span className="font-mono text-sm font-bold text-primary-600 dark:text-primary-400 select-all">
+                    {createdStaffCredentials.temporaryPassword}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(createdStaffCredentials.temporaryPassword);
+                      setCopiedStaffPassword(true);
+                      showSuccess("Copied", "Temporary password copied to clipboard.");
+                    } catch {
+                      showError("Copy Failed", "Please copy the temporary password manually.");
+                    }
+                  }}
+                  leftIcon={copiedStaffPassword ? Check : Copy}
+                  className="text-xs shrink-0"
+                >
+                  {copiedStaffPassword ? "Copied" : "Copy"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const summary = `Email: ${createdStaffCredentials.email}\nTemporary Password: ${createdStaffCredentials.temporaryPassword}${createdStaffCredentials.inviteLink ? `\nLogin Link: ${createdStaffCredentials.inviteLink}` : ""}`;
+                    await navigator.clipboard.writeText(summary);
+                    showSuccess("Copied", "Full login credentials copied.");
+                  } catch {
+                    showError("Copy Failed", "Could not copy credentials.");
+                  }
+                }}
+                leftIcon={Copy}
+                className="text-xs"
+              >
+                Copy All Details
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setCreatedStaffCredentials(null);
+                  setCopiedStaffPassword(false);
+                }}
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* 7. REMOVE TEAM MEMBER MODAL */}
+      <Modal
+        isOpen={Boolean(deletingMember)}
+        onClose={() => !isDeletingMember && setDeletingMember(null)}
+        title="Remove Staff Member"
+        className="max-w-md"
+      >
+        <div className="space-y-4 pt-2">
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+            Are you sure you want to remove{" "}
+            <strong className="text-slate-900 dark:text-white">{deletingMember?.name}</strong> (
+            <span className="capitalize">{deletingMember?.role}</span>)? Their portal access will be revoked immediately.
+          </p>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isDeletingMember}
+              onClick={() => setDeletingMember(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              isLoading={isDeletingMember}
+              disabled={isDeletingMember}
+              onClick={handleConfirmRemoveMember}
+            >
+              Remove Member
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

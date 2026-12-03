@@ -1,6 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+
+const emptySubscribe = () => () => {};
 
 const ThemeContext = createContext({
   theme: "system",
@@ -23,18 +25,19 @@ export function ThemeProvider({
 }) {
   const [theme, setThemeState] = useState(defaultTheme);
   const [resolvedTheme, setResolvedTheme] = useState("light");
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   useEffect(() => {
-    setMounted(true);
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        setThemeState(stored);
+    Promise.resolve().then(() => {
+      try {
+        const stored = localStorage.getItem(storageKey);
+        if (stored) {
+          setThemeState(stored);
+        }
+      } catch {
+        // ignore localStorage disabled in restricted browser environments
       }
-    } catch {
-      // ignore localStorage disabled in restricted browser environments
-    }
+    });
   }, [storageKey]);
 
   useEffect(() => {

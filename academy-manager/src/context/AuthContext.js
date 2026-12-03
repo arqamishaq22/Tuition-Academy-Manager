@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { api, setAccessToken, setOnAuthFailure } from "@/lib/api";
+import { api, setAccessToken, setOnAuthFailure, setOnMustChangePassword } from "@/lib/api";
 
 const AuthContext = createContext(null);
 
@@ -12,11 +12,16 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const router = useRouter();
   const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   // Handle bootstrap check (refresh token on initial page load)
   const bootstrapAuth = useCallback(async () => {
     try {
-      const newToken = await api.refreshAccessToken();
+      const newToken = await api.refreshAccessToken(true);
       if (newToken) {
         const res = await api.get("/auth/me");
         if (res.data) {
@@ -36,21 +41,41 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     // Listen for auth failure events from the api client
-    setOnAuthFailure(() => {
+    setOnAuthFailure((info = {}) => {
       setUser(null);
       setAcademy(null);
       setAccessToken(null);
-      if (
-        !pathname.startsWith("/login") &&
-        !pathname.startsWith("/signup") &&
-        !pathname.startsWith("/change-password")
-      ) {
-        router.push("/login");
+
+      const currentPath = pathnameRef.current || "";
+      const isPublicPage =
+        currentPath === "/" ||
+        currentPath.startsWith("/login") ||
+        currentPath.startsWith("/signup");
+      const isChangePassword = currentPath.startsWith("/change-password");
+
+      if (info.isBootstrap && isPublicPage) {
+        return;
+      }
+
+      if (!currentPath.startsWith("/login") && !currentPath.startsWith("/signup") && !isChangePassword) {
+        if (currentPath === "/") return;
+        const target = info.reason === "session_expired" ? "/login?expired=1" : "/login";
+        router.replace(target);
       }
     });
 
-    bootstrapAuth();
-  }, [bootstrapAuth, pathname, router]);
+    setOnMustChangePassword(() => {
+      setUser((prev) => (prev ? { ...prev, mustChangePassword: true } : prev));
+      const currentPath = pathnameRef.current || "";
+      if (!currentPath.startsWith("/change-password")) {
+        router.replace("/change-password");
+      }
+    });
+
+    Promise.resolve().then(() => {
+      bootstrapAuth();
+    });
+  }, [bootstrapAuth, router]);
 
   // Standard Owner / Staff / Teacher login
   const login = async (email, password) => {

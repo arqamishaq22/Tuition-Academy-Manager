@@ -1,17 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useState, Suspense } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { GraduationCap, Mail, Lock, Eye, EyeOff, ArrowRight, UserCheck, Phone, Shield } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { GraduationCap, Mail, Lock, Eye, EyeOff, ArrowRight, UserCheck, Phone, Shield, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Toast } from "@/components/ui/Toast";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
 
-export default function LoginPage() {
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isSessionExpired = searchParams.get("expired") === "1";
   const { login, parentLogin } = useAuth();
 
   // Mode: "staff" (Owner/Staff/Teacher) or "parent" (Parent)
@@ -30,40 +32,6 @@ export default function LoginPage() {
   const [errors, setErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [toast, setToast] = useState({ isOpen: false, type: "success", title: "", message: "" });
-
-  // Quick fill helper for testing
-  const handleQuickFill = (role) => {
-    setErrors({});
-    if (role === "owner") {
-      setLoginMode("staff");
-      setEmail("owner@demo.com");
-      setPassword("Demo@1234");
-    } else if (role === "teacher" || role === "t1") {
-      setLoginMode("staff");
-      setEmail("hamza@brightfuture.edu.pk");
-      setPassword("Demo@1234");
-    } else if (role === "t2") {
-      setLoginMode("staff");
-      setEmail("usman@brightfuture.edu.pk");
-      setPassword("Demo@1234");
-    } else if (role === "t3") {
-      setLoginMode("staff");
-      setEmail("ayesha@brightfuture.edu.pk");
-      setPassword("Demo@1234");
-    } else if (role === "parent" || role === "p1") {
-      setLoginMode("parent");
-      setParentPhone("0300-1110001");
-      setParentPassword("Demo@1234");
-    } else if (role === "p2") {
-      setLoginMode("parent");
-      setParentPhone("0300-1110002");
-      setParentPassword("Demo@1234");
-    } else if (role === "p3") {
-      setLoginMode("parent");
-      setParentPhone("0300-1110003");
-      setParentPassword("Demo@1234");
-    }
-  };
 
   const validateStaffForm = () => {
     const newErrors = {};
@@ -242,63 +210,12 @@ export default function LoginPage() {
           </button>
         </div>
 
-        {/* Quick Demo Credential Pills */}
-        <div className="mb-5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800/80 text-xs">
-          <div className="flex items-center justify-between mb-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            <span>Quick Fill Demo Personas:</span>
+        {isSessionExpired && (
+          <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>Your session has expired. Please sign in again to continue.</span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleQuickFill("owner")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800/60 hover:border-indigo-500 text-indigo-700 dark:text-indigo-300 transition-colors"
-            >
-              Owner (Arqam)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("t1")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-800/60 hover:border-amber-500 text-amber-700 dark:text-amber-300 transition-colors"
-            >
-              T1 (Hamza)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("t2")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-800/60 hover:border-amber-500 text-amber-700 dark:text-amber-300 transition-colors"
-            >
-              T2 (Usman)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("t3")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-800/60 hover:border-amber-500 text-amber-700 dark:text-amber-300 transition-colors"
-            >
-              T3 (Ayesha)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("p1")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800/60 hover:border-emerald-500 text-emerald-700 dark:text-emerald-300 transition-colors"
-            >
-              P1 (Tariq • 1 Child)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("p2")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800/60 hover:border-emerald-500 text-emerald-700 dark:text-emerald-300 transition-colors"
-            >
-              P2 (Asif • 2 Children)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickFill("p3")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800/60 hover:border-emerald-500 text-emerald-700 dark:text-emerald-300 transition-colors"
-            >
-              P3 (Rehman • 3 Children)
-            </button>
-          </div>
-        </div>
+        )}
 
         <form onSubmit={handleLogin} className="space-y-4" noValidate>
           {loginMode === "staff" ? (
@@ -458,5 +375,13 @@ export default function LoginPage() {
         message={toast.message}
       />
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-slate-400">Loading...</div>}>
+      <LoginContent />
+    </Suspense>
   );
 }

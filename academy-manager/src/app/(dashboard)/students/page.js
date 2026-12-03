@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from "react";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   UserPlus,
@@ -23,6 +24,7 @@ import {
   Copy,
   Check,
   KeyRound,
+  Sparkles,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
@@ -34,12 +36,14 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Modal } from "@/components/ui/Modal";
 import { Tabs } from "@/components/ui/Tabs";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { AccessDeniedCard } from "@/components/ui/AccessDeniedCard";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/Table";
 import { useToast } from "@/context/ToastContext";
 import { useAuth } from "@/context/AuthContext";
 import { useApi } from "@/hooks/useApi";
 import { studentService } from "@/services/studentService";
 import { classService } from "@/services/classService";
+import { settingsService } from "@/services/settingsService";
 import { ApiError } from "@/lib/api";
 import { isValidPakistaniPhone } from "@/lib/utils";
 
@@ -64,9 +68,10 @@ function getFeeBadgeVariant(status) {
 
 export default function StudentsPage() {
   const toast = useToast();
-  const { user } = useAuth();
-  const canManageStudents = user?.role === "owner" || user?.role === "staff";
-  const isTeacher = user?.role === "teacher";
+  const { user, loading: authLoading } = useAuth();
+  const canAccessDirectory = !authLoading && Boolean(user) && user.role !== "parent";
+  const canManageStudents = !authLoading && (user?.role === "owner" || user?.role === "staff");
+  const isTeacher = !authLoading && user?.role === "teacher";
   const fileInputRef = useRef(null);
   const avatarInputRef = useRef(null);
 
@@ -111,6 +116,7 @@ export default function StudentsPage() {
   });
   const [formErrors, setFormErrors] = useState({});
   const [formGeneralError, setFormGeneralError] = useState("");
+  const [planLimitError, setPlanLimitError] = useState("");
   const [createdParentCredentials, setCreatedParentCredentials] = useState(null);
   const [copiedTempPassword, setCopiedTempPassword] = useState(false);
 
@@ -123,13 +129,18 @@ export default function StudentsPage() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // 2. Fetch Classes for dropdown & filter
+  // 2. Fetch Classes and Subscription Plan Limits
   const {
     data: classesData,
     error: classesError,
     refetch: refetchClasses,
-  } = useApi("classes-list", () => classService.getClasses());
+  } = useApi(canAccessDirectory ? "classes-list" : null, () => classService.getClasses());
   const classesList = useMemo(() => (Array.isArray(classesData) ? classesData : []), [classesData]);
+
+  const {
+    data: planData,
+    refetch: refetchPlan,
+  } = useApi(canManageStudents ? "students-plan-limit" : null, () => settingsService.getPlan());
 
   // Class options for select
   const classOptions = useMemo(
@@ -154,7 +165,7 @@ export default function StudentsPage() {
     [debouncedSearch, selectedClass, feeStatusFilter, sortField, sortDirection, currentPage]
   );
 
-  const studentsCacheKey = `students-${JSON.stringify(queryParams)}`;
+  const studentsCacheKey = canAccessDirectory ? `students-${JSON.stringify(queryParams)}` : null;
   const {
     data: studentsData,
     meta: studentsMeta,
@@ -221,6 +232,7 @@ export default function StudentsPage() {
     });
     setFormErrors({});
     setFormGeneralError("");
+    setPlanLimitError("");
     setIsFormModalOpen(true);
 
     // Fetch official next available roll number from backend
@@ -260,6 +272,7 @@ export default function StudentsPage() {
     });
     setFormErrors({});
     setFormGeneralError("");
+    setPlanLimitError("");
     setIsFormModalOpen(true);
   };
 
@@ -303,6 +316,7 @@ export default function StudentsPage() {
   const handleSaveStudent = async (e) => {
     e.preventDefault();
     setFormGeneralError("");
+    setPlanLimitError("");
     if (!validateStudentForm()) return;
 
     setIsSaving(true);
@@ -342,9 +356,20 @@ export default function StudentsPage() {
 
       setIsFormModalOpen(false);
       refetchStudents();
+      if (canManageStudents) refetchPlan();
       if (selectedStudentId) refetchProfile();
     } catch (err) {
       if (err instanceof ApiError) {
+        if (err.status === 402 || err.code === "PLAN_LIMIT_EXCEEDED") {
+          const limitMsg =
+            err.message ||
+            "Student limit reached for your current plan. Please upgrade your subscription plan to enroll additional students.";
+          setPlanLimitError(limitMsg);
+          setFormGeneralError("");
+          if (canManageStudents) refetchPlan();
+          toast.error("Student Limit Reached", limitMsg);
+          return;
+        }
         const map = {};
         const generalMessages = [];
         if (Array.isArray(err.fieldErrors)) {
@@ -387,6 +412,7 @@ export default function StudentsPage() {
         setSelectedStudentId(null);
       }
       refetchStudents();
+      if (canManageStudents) refetchPlan();
     } catch (err) {
       toast.error(err.message || "Failed to delete student.");
     } finally {
@@ -422,8 +448,18 @@ export default function StudentsPage() {
       const importedCount = res.data?.inserted ?? res.data?.created ?? 0;
       toast.success(`CSV Import completed! Imported: ${importedCount}, Skipped: ${res.data?.skipped || 0}`);
       refetchStudents();
+      if (canManageStudents) refetchPlan();
     } catch (err) {
-      toast.error(err.message || "Failed to import CSV file.");
+      if (err instanceof ApiError && (err.status === 402 || err.code === "PLAN_LIMIT_EXCEEDED")) {
+        if (canManageStudents) refetchPlan();
+        toast.error(
+          "Student Limit Reached",
+          err.message ||
+            "Your academy has reached the maximum student limit for its current plan. Upgrade in Settings -> Plan & Billing."
+        );
+      } else {
+        toast.error(err.message || "Failed to import CSV file.");
+      }
     } finally {
       setIsImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -526,6 +562,52 @@ export default function StudentsPage() {
           </div>
         )}
       </div>
+
+      {/* 1B. PLAN & STUDENT LIMIT INDICATOR (Owner / Staff) */}
+      {canManageStudents && planData && (
+        <div
+          className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            planData.isLimitReached
+              ? "border-rose-300 bg-rose-50/90 text-rose-900 dark:border-rose-800/70 dark:bg-rose-950/30 dark:text-rose-200"
+              : "border-slate-200 bg-white/80 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200"
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2.5 text-xs">
+            <Sparkles
+              className={`h-4 w-4 shrink-0 mt-0.5 sm:mt-0 ${
+                planData.isLimitReached ? "text-rose-600 dark:text-rose-400" : "text-primary-600 dark:text-primary-400"
+              }`}
+            />
+            <div>
+              <span className="font-bold capitalize">
+                {String(planData.currentPlan || "free_pilot").replace("_", " ")} Plan
+              </span>
+              <span className="mx-2 text-slate-400">•</span>
+              <span className="font-semibold">
+                {planData.currentStudents} / {planData.studentLimit} Active Students
+              </span>
+              {planData.isLimitReached ? (
+                <p className="text-[11px] text-rose-700 dark:text-rose-300 mt-0.5">
+                  Student limit reached. New student enrollments are blocked (HTTP 402) until your subscription plan is upgraded.
+                </p>
+              ) : (
+                <span className="ml-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  ({planData.remainingSlots} remaining)
+                </span>
+              )}
+            </div>
+          </div>
+
+          <Link
+            href="/settings?tab=billing"
+            className={`text-xs font-semibold shrink-0 hover:underline ${
+              planData.isLimitReached ? "text-rose-700 dark:text-rose-300" : "text-primary-600 dark:text-primary-400"
+            }`}
+          >
+            {planData.isLimitReached ? "Upgrade Plan →" : "Plan & Limit →"}
+          </Link>
+        </div>
+      )}
 
       {/* 2. SEARCH & FILTER CONTROLS BAR */}
       <Card className="p-4">
@@ -645,18 +727,24 @@ export default function StudentsPage() {
           </div>
         </Card>
       ) : studentsError ? (
-        <Card className="p-8 text-center space-y-4">
-          <div className="h-12 w-12 rounded-xl bg-rose-50 text-rose-500 mx-auto flex items-center justify-center">
-            <AlertCircle className="h-6 w-6" />
-          </div>
-          <h3 className="font-heading text-base font-bold text-slate-800 dark:text-slate-200">
-            Error loading students
-          </h3>
-          <p className="text-xs text-slate-400 max-w-sm mx-auto">{studentsError.message}</p>
-          <Button variant="primary" size="sm" onClick={() => refetchStudents()} leftIcon={RefreshCw}>
-            Retry
-          </Button>
-        </Card>
+        studentsError.status === 403 ? (
+          <AccessDeniedCard
+            message={studentsError.message || "You do not have permission to view student records."}
+          />
+        ) : (
+          <Card className="p-8 text-center space-y-4">
+            <div className="h-12 w-12 rounded-xl bg-rose-50 text-rose-500 mx-auto flex items-center justify-center">
+              <AlertCircle className="h-6 w-6" />
+            </div>
+            <h3 className="font-heading text-base font-bold text-slate-800 dark:text-slate-200">
+              Error loading students
+            </h3>
+            <p className="text-xs text-slate-400 max-w-sm mx-auto">{studentsError.message}</p>
+            <Button variant="primary" size="sm" onClick={() => refetchStudents()} leftIcon={RefreshCw}>
+              Retry
+            </Button>
+          </Card>
+        )
       ) : studentsList.length === 0 ? (
         /* Empty Search Results State */
         <Card className="py-16 text-center">
@@ -991,6 +1079,26 @@ export default function StudentsPage() {
         title={editingStudent ? "Edit Student Profile" : "Admit New Student"}
       >
         <form onSubmit={handleSaveStudent} className="space-y-4 text-left">
+          {planLimitError && (
+            <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-3 text-xs text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-200 space-y-2">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                <div>
+                  <p className="font-bold">Student Limit Reached (HTTP 402)</p>
+                  <p className="mt-0.5 leading-relaxed">{planLimitError}</p>
+                </div>
+              </div>
+              <div>
+                <Link
+                  href="/settings?tab=billing"
+                  className="inline-flex items-center font-bold text-rose-700 dark:text-rose-300 hover:underline"
+                >
+                  Open Plan &amp; Billing Settings →
+                </Link>
+              </div>
+            </div>
+          )}
+
           {formGeneralError && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-300 flex items-start space-x-2">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />

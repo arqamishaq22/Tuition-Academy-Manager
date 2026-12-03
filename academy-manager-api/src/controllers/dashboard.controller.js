@@ -59,7 +59,12 @@ export const getFeesDue = asyncHandler(async (req, res) => {
  */
 export const getRecentActivity = asyncHandler(async (req, res) => {
   const limit = req.query.limit ? Number(req.query.limit) : 10;
-  const result = await dashboardService.getRecentActivity(req.user.academyId, limit);
+  const result = await dashboardService.getRecentActivity(
+    req.user.academyId,
+    limit,
+    req.user,
+    req.teacherScope
+  );
   return sendSuccess(res, result);
 });
 

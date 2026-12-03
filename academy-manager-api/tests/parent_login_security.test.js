@@ -277,4 +277,40 @@ describe("Parent Login & Default Password Security", () => {
       (err) => err.statusCode === 400
     );
   });
+
+  it("POST /api/v1/teachers with useTemporaryPassword returns one-time password and forces password change", async () => {
+    const createRes = await request(app)
+      .post("/api/v1/teachers")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({
+        name: "Teacher Temp",
+        phone: "0302-5559999",
+        email: "tempteacher@sec.test",
+        createAccount: true,
+        useTemporaryPassword: true,
+      });
+
+    assert.equal(createRes.status, 201);
+    const tempPass = createRes.body.data.temporaryPassword;
+    assert.ok(tempPass && tempPass.length >= 12);
+
+    // Subsequent GET does not leak temporaryPassword
+    const getRes = await request(app)
+      .get(`/api/v1/teachers/${createRes.body.data.id}`)
+      .set("Authorization", `Bearer ${ownerToken}`);
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.body.data.temporaryPassword, undefined);
+
+    const loginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: "tempteacher@sec.test", password: tempPass });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.data.user.mustChangePassword, true);
+
+    const blockedClasses = await request(app)
+      .get("/api/v1/classes")
+      .set("Authorization", `Bearer ${loginRes.body.data.accessToken}`);
+    assert.equal(blockedClasses.status, 403);
+    assert.equal(blockedClasses.body.code, "MUST_CHANGE_PASSWORD");
+  });
 });

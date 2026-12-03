@@ -12,6 +12,8 @@ const ROUTE_LABELS = {
   "/attendance": "Attendance",
   "/fees": "Fees",
   "/results": "Results",
+  "/reports": "Reports",
+  "/reminders": "Reminders",
   "/settings": "Settings",
   "/notices": "Notices",
 };

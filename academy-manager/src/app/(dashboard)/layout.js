@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { MobileNav } from "@/components/layout/MobileNav";
+import { AccessDeniedCard } from "@/components/ui/AccessDeniedCard";
 import { cn } from "@/lib/utils";
 
 export default function DashboardLayout({ children }) {
@@ -55,7 +56,7 @@ export default function DashboardLayout({ children }) {
   // Mobile drawer open state
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
-  // Authentication, Password Change & Role Check
+  // Authentication & Password Change Check
   useEffect(() => {
     if (!loading) {
       if (!user) {
@@ -64,15 +65,12 @@ export default function DashboardLayout({ children }) {
         router.replace("/change-password");
       } else if (user.role === "parent") {
         router.replace("/parent");
-      } else if (isAccessForbidden) {
-        showError("Access Denied", "You do not have access");
-        router.replace("/dashboard");
       }
     }
-  }, [user, loading, router, isAccessForbidden, showError]);
+  }, [user, loading, router]);
 
   // Loading Skeleton while checking authentication session
-  if (loading || !user || user.mustChangePassword || user.role === "parent" || isAccessForbidden) {
+  if (loading || !user || user.mustChangePassword || user.role === "parent") {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-[#0B1020] flex items-center justify-center p-6">
         <div className="w-full max-w-4xl space-y-6 animate-pulse">
@@ -137,7 +135,20 @@ export default function DashboardLayout({ children }) {
         {/* Content Area with Max Width 1400px and bottom padding for mobile tab bar */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8">
           <div className="max-w-[1400px] mx-auto w-full">
-            {children}
+            {isAccessForbidden ? (
+              <AccessDeniedCard
+                title="Access Denied (403 Forbidden)"
+                message={
+                  isOwnerOnlyPage
+                    ? "This section is restricted exclusively to Academy Owners."
+                    : "Your account role does not have permission to access this page."
+                }
+                actionHref="/dashboard"
+                actionLabel="Return to Dashboard"
+              />
+            ) : (
+              children
+            )}
           </div>
         </main>
       </div>
