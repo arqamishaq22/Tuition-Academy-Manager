@@ -1,0 +1,12 @@
+[2026-12-04T11:52:20.971Z] [ERROR] POST /api/v1/chat - AI chatbot is not configured. Missing GEMINI_API_KEY on the server.
+[2026-12-04T11:52:20.999Z] [ERROR] POST /api/v1/chat - Authentication token required. Please log in.
+[2026-12-04T11:52:21.011Z] [ERROR] POST /api/v1/chat - Validation failed. Please correct the highlighted errors.
+[2026-12-04T11:52:21.023Z] [ERROR] POST /api/v1/chat - Validation failed. Please correct the highlighted errors.
+[2026-12-04T11:52:21.034Z] [ERROR] POST /api/v1/chat - Validation failed. Please correct the highlighted errors.
+[2026-12-04T11:52:21.076Z] [ERROR] GET /api/v1/chat/conversations/101 - Conversation not found.
+[2026-12-07T12:49:54.052Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
+[2026-12-07T12:49:57.532Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
+[2026-12-07T12:49:58.965Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
+[2026-12-07T12:50:01.013Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
+[2026-12-07T12:50:01.319Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
+[2026-12-07T12:50:02.036Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.

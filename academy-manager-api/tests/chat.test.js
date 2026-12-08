@@ -15,7 +15,10 @@ import {
   sendChatMessage,
   MAX_TOOL_ROUNDS,
 } from "../src/services/chat.service.js";
-import { getGeminiFunctionDeclarationsForRole } from "../src/services/chatTools.service.js";
+import {
+  getGeminiFunctionDeclarationsForRole,
+  executeChatTool,
+} from "../src/services/chatTools.service.js";
 import { createChatMinuteRateLimiter } from "../src/middleware/rateLimiters.js";
 
 function getKarachiTodayDate() {
@@ -876,6 +879,101 @@ describe("Chatbot Backend (/api/v1/chat)", () => {
       ]) {
         assert.equal(colNames.includes(forbidden), false);
       }
+    });
+
+    it("9) blocks teacher from get_student_attendance and get_exam_results_summary for an unassigned class (ok:false, 403-style error, no student data)", async () => {
+      // Seed a subject and published exam on unassigned Class B with marks for Student B
+      const [chemSubjRes] = await pool.query(
+        `INSERT INTO subjects (academy_id, name) VALUES (?, 'Chemistry Unassigned')`,
+        [academyId]
+      );
+      const [examBRes] = await pool.query(
+        `INSERT INTO exams (academy_id, class_id, name, exam_type, start_date, session_label, status)
+         VALUES (?, ?, 'Class 10 Unassigned Midterm', 'mid_term', ?, '2026-27', 'published')`,
+        [academyId, classBId, todayStr]
+      );
+      const examBId = examBRes.insertId;
+      const [examSubjRes] = await pool.query(
+        `INSERT INTO exam_subjects (exam_id, subject_id, total_marks, passing_marks)
+         VALUES (?, ?, 100, 40)`,
+        [examBId, chemSubjRes.insertId]
+      );
+      await pool.query(
+        `INSERT INTO marks (academy_id, exam_subject_id, student_id, marks_obtained, is_absent)
+         VALUES (?, ?, ?, 94, FALSE)`,
+        [academyId, examSubjRes.insertId, studentBId]
+      );
+
+      const teacherScope = {
+        teacherId: teacherRecordId,
+        classIds: [classAId],
+        subjectIds: [],
+        assignments: [],
+      };
+      const scopedTeacherUser = { ...teacherUser, teacherScope };
+
+      // 1. Direct executeChatTool verification: ok === false, 403-style message, no output data
+      const directAtt = await executeChatTool(
+        { user: scopedTeacherUser, teacherScope },
+        "get_student_attendance",
+        { studentId: studentBId }
+      );
+      assert.equal(directAtt.ok, false);
+      assert.equal(directAtt.output, undefined);
+      assert.match(directAtt.error, /access denied|not assigned|forbidden/i);
+
+      const directExam = await executeChatTool(
+        { user: scopedTeacherUser, teacherScope },
+        "get_exam_results_summary",
+        { examId: examBId }
+      );
+      assert.equal(directExam.ok, false);
+      assert.equal(directExam.output, undefined);
+      assert.match(directExam.error, /access denied|not assigned|forbidden/i);
+
+      // 2. End-to-end POST /api/v1/chat verification with fake model requesting both unassigned tools
+      const captured = [];
+      let turn = 0;
+      setGeminiClientFactory(() => ({
+        models: {
+          generateContent: async (payload) => {
+            captured.push(JSON.parse(JSON.stringify(payload)));
+            turn += 1;
+            if (turn === 1) {
+              return {
+                functionCalls: [
+                  { id: "unassigned-att", name: "get_student_attendance", args: { studentId: studentBId } },
+                  { id: "unassigned-exam", name: "get_exam_results_summary", args: { examId: examBId } },
+                ],
+              };
+            }
+            return { text: "Access denied for unassigned class records." };
+          },
+        },
+      }));
+
+      const res = await request(app)
+        .post("/api/v1/chat")
+        .set("Authorization", `Bearer ${teacherToken}`)
+        .send({ message: "Show attendance and exam results for Class 10 student" });
+
+      assert.equal(res.status, 200);
+      const toolParts = captured[1].contents.at(-1).parts;
+      assert.equal(toolParts.length, 2);
+
+      for (const part of toolParts) {
+        assert.equal(part.functionResponse.response.output, undefined);
+        assert.match(
+          part.functionResponse.response.error,
+          /access denied|not assigned|forbidden/i
+        );
+      }
+
+      const serialized = JSON.stringify(toolParts);
+      assert.equal(serialized.includes("Bilal Raza"), false);
+      assert.equal(serialized.includes("Raza Shah"), false);
+      assert.equal(serialized.includes("1001"), false);
+      assert.equal(serialized.includes("94"), false);
     });
   });
 });
