@@ -10,4 +10,5 @@ export { parentService } from "./parentService";
 export { noticeService } from "./noticeService";
 export { settingsService } from "./settingsService";
 export { reminderService } from "./reminderService";
+export { chatService } from "./chatService";
 

@@ -9,6 +9,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { AccessDeniedCard } from "@/components/ui/AccessDeniedCard";
+import { ChatWidget } from "@/components/chat/ChatWidget";
 import { cn } from "@/lib/utils";
 
 export default function DashboardLayout({ children }) {
@@ -152,6 +153,7 @@ export default function DashboardLayout({ children }) {
           </div>
         </main>
       </div>
+      <ChatWidget hasMobileBottomNav />
     </div>
   );
 }

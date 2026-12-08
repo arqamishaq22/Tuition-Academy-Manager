@@ -15,6 +15,7 @@ import noticeRoutes from "./notice.routes.js";
 import settingRoutes from "./setting.routes.js";
 import reminderRoutes from "./reminder.routes.js";
 import adminRoutes from "./admin.routes.js";
+import chatRoutes from "./chat.routes.js";
 
 const router = Router();
 
@@ -83,6 +84,7 @@ router.use("/notices", noticeRoutes);
 router.use("/settings", settingRoutes);
 router.use("/reminders", reminderRoutes);
 router.use("/admin", adminRoutes);
+router.use("/chat", chatRoutes);
 
 export default router;
 

@@ -56,17 +56,25 @@ export async function resetDatabase(targetDb = process.env.DB_NAME || TEST_DB) {
   });
 
   try {
-    const schemaPath = path.resolve(__dirname, "../database/migrations/001_init.sql");
-    const schemaSql = fs.readFileSync(schemaPath, "utf8");
-
-    if (/\bUSE\s+`?academy_manager`?\b/i.test(schemaSql) || /\bCREATE\s+DATABASE\b/i.test(schemaSql)) {
-      throw new Error(
-        `Refusing to execute schema SQL from ${schemaPath}: found hardcoded database creation or USE statement.`
-      );
-    }
+    const migrationsDir = path.resolve(__dirname, "../database/migrations");
+    const migrationFiles = fs
+      .readdirSync(migrationsDir)
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
 
     await conn.query("SET FOREIGN_KEY_CHECKS = 0;");
-    await conn.query(schemaSql);
+    for (const file of migrationFiles) {
+      const schemaPath = path.join(migrationsDir, file);
+      const schemaSql = fs.readFileSync(schemaPath, "utf8");
+
+      if (/\bUSE\s+`?academy_manager`?\b/i.test(schemaSql) || /\bCREATE\s+DATABASE\b/i.test(schemaSql)) {
+        throw new Error(
+          `Refusing to execute schema SQL from ${schemaPath}: found hardcoded database creation or USE statement.`
+        );
+      }
+
+      await conn.query(schemaSql);
+    }
     await conn.query("SET FOREIGN_KEY_CHECKS = 1;");
   } finally {
     await conn.end();

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { AccessDeniedCard } from "@/components/ui/AccessDeniedCard";
+import { ChatWidget } from "@/components/chat/ChatWidget";
 
 export default function ParentLayout({ children }) {
   const { user, loading } = useAuth();
@@ -47,5 +48,10 @@ export default function ParentLayout({ children }) {
     );
   }
 
-  return children;
+  return (
+    <>
+      {children}
+      <ChatWidget />
+    </>
+  );
 }

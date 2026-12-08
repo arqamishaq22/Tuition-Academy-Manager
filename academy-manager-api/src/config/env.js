@@ -48,6 +48,20 @@ const envSchema = z.object({
     .default("false")
     .transform((val) => val === "true"),
   RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().positive().default(1500),
+
+  // Google Gemini AI Chatbot Configuration (server still boots if GEMINI_API_KEY is unset)
+  GEMINI_API_KEY: z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    z.string().trim().min(1).optional()
+  ),
+  GEMINI_MODEL: z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    z.string().trim().min(1).default("gemini-3.5-flash-lite")
+  ),
+  CHAT_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(20),
+  CHAT_RATE_LIMIT_DAILY: z.coerce.number().int().positive().default(200),
+  CHAT_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(1024),
+  CHAT_TIMEOUT_MS: z.coerce.number().int().positive().default(25000),
 });
 
 // Parse and validate current process.env
