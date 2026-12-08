@@ -292,26 +292,42 @@ export function ChatWidget({ hasMobileBottomNav = false }) {
 
   return (
     <>
-      {/* Floating Toggle Button */}
-      <button
-        type="button"
-        onClick={handleTogglePanel}
-        aria-label={isOpen ? "Close academy assistant" : "Open academy assistant"}
-        aria-expanded={isOpen}
+      {/* Floating Toggle Button + Label Pill */}
+      <div
         className={cn(
-          "fixed right-4 sm:right-6 z-50 flex h-13 w-13 items-center justify-center rounded-2xl shadow-lg transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-[#0B1020]",
-          hasMobileBottomNav ? "bottom-20 md:bottom-6" : "bottom-5 sm:bottom-6",
-          isOpen
-            ? "bg-slate-800 text-white hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600"
-            : "bg-gradient-to-br from-primary-600 to-accent-600 text-white hover:brightness-110 active:scale-95"
+          "fixed right-4 sm:right-6 z-50 flex items-center gap-2.5",
+          hasMobileBottomNav ? "bottom-20 md:bottom-6" : "bottom-5 sm:bottom-6"
         )}
       >
-        {isOpen ? (
-          <X className="h-5 w-5" />
-        ) : (
-          <MessageSquare className="h-5 w-5" />
+        {!isOpen && (
+          <button
+            type="button"
+            onClick={handleTogglePanel}
+            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 shadow-lg transition-all duration-200 hover:bg-slate-50 hover:text-slate-900 active:scale-95 dark:border-slate-700 dark:bg-[#131A2E] dark:text-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+          >
+            Need Help? Chat with us
+          </button>
         )}
-      </button>
+
+        <button
+          type="button"
+          onClick={handleTogglePanel}
+          aria-label={isOpen ? "Close academy assistant" : "Open academy assistant"}
+          aria-expanded={isOpen}
+          className={cn(
+            "flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl shadow-lg transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-[#0B1020]",
+            isOpen
+              ? "bg-slate-800 text-white hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600"
+              : "bg-gradient-to-br from-primary-600 to-accent-600 text-white hover:brightness-110 active:scale-95"
+          )}
+        >
+          {isOpen ? (
+            <X className="h-5 w-5" />
+          ) : (
+            <MessageSquare className="h-5 w-5" />
+          )}
+        </button>
+      </div>
 
       {/* Slide-up Chat Panel */}
       <AnimatePresence>
