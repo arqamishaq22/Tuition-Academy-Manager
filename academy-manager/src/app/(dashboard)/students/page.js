@@ -132,9 +132,10 @@ export default function StudentsPage() {
   // 2. Fetch Classes and Subscription Plan Limits
   const {
     data: classesData,
+    loading: classesLoading,
     error: classesError,
     refetch: refetchClasses,
-  } = useApi(canAccessDirectory ? "classes-list" : null, () => classService.getClasses());
+  } = useApi(canAccessDirectory ? "classes" : null, () => classService.getClasses({ limit: 100 }));
   const classesList = useMemo(() => (Array.isArray(classesData) ? classesData : []), [classesData]);
 
   const {
@@ -151,6 +152,9 @@ export default function StudentsPage() {
     [classesList]
   );
 
+  const isGroupedCardView = viewMode === "card" && selectedClass === "all";
+  const activePageSize = isGroupedCardView ? 100 : PAGE_SIZE;
+
   // 3. Fetch Students with Server-Side Search, Filters, Sorting, and Pagination
   const queryParams = useMemo(
     () => ({
@@ -160,9 +164,9 @@ export default function StudentsPage() {
       sortBy: sortField === "rollNumber" ? "roll_no" : sortField,
       order: sortDirection,
       page: currentPage,
-      limit: PAGE_SIZE,
+      limit: activePageSize,
     }),
-    [debouncedSearch, selectedClass, feeStatusFilter, sortField, sortDirection, currentPage]
+    [debouncedSearch, selectedClass, feeStatusFilter, sortField, sortDirection, currentPage, activePageSize]
   );
 
   const studentsCacheKey = canAccessDirectory ? `students-${JSON.stringify(queryParams)}` : null;
@@ -177,6 +181,62 @@ export default function StudentsPage() {
   const studentsList = Array.isArray(studentsData) ? studentsData : [];
   const totalPages = studentsMeta?.totalPages || 1;
   const totalCount = studentsMeta?.total || studentsList.length;
+
+  const groupedStudentSections = useMemo(() => {
+    if (!isGroupedCardView) return [];
+    const list = Array.isArray(studentsData) ? studentsData : [];
+    const naturalCompare = (a, b) =>
+      String(a ?? "").localeCompare(String(b ?? ""), undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+
+    const groupsMap = new Map();
+    for (const student of list) {
+      const rawClassId = student.classId ?? student.class_id;
+      const rawClassName = (student.className || student.class_name || "").trim();
+      const hasClass =
+        (rawClassId !== null && rawClassId !== undefined && rawClassId !== "") ||
+        rawClassName !== "";
+      const key = hasClass
+        ? rawClassId !== null && rawClassId !== undefined && rawClassId !== ""
+          ? `class-${rawClassId}`
+          : `name-${rawClassName.toLowerCase()}`
+        : "__no_class__";
+      const label = hasClass ? rawClassName || `Class ${rawClassId}` : "No class";
+
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          className: label,
+          isUnassigned: !hasClass,
+          students: [],
+        });
+      }
+      groupsMap.get(key).students.push(student);
+    }
+
+    const sections = Array.from(groupsMap.values()).sort((a, b) => {
+      if (a.isUnassigned !== b.isUnassigned) {
+        return a.isUnassigned ? 1 : -1;
+      }
+      return naturalCompare(a.className, b.className);
+    });
+
+    for (const section of sections) {
+      section.students.sort((a, b) => {
+        const rollA = a.rollNo || a.roll_no || a.rollNumber || "";
+        const rollB = b.rollNo || b.roll_no || b.rollNumber || "";
+        if (!rollA && !rollB) return naturalCompare(a.name, b.name);
+        if (!rollA) return 1;
+        if (!rollB) return -1;
+        const rollCmp = naturalCompare(rollA, rollB);
+        return rollCmp !== 0 ? rollCmp : naturalCompare(a.name, b.name);
+      });
+    }
+
+    return sections;
+  }, [isGroupedCardView, studentsData]);
 
   // 4. Fetch Selected Student Details for Drawer
   const {
@@ -202,18 +262,36 @@ export default function StudentsPage() {
 
   // Open Add Modal
   const handleOpenAddModal = async () => {
-    const defaultClassId = classesList.length > 0 ? String(classesList[0].id) : "";
-    const defaultFee = classesList.length > 0 ? (classesList[0].monthlyFee || classesList[0].monthly_fee || 3500) : 3500;
-
-    // Find highest numeric roll number from local students list
-    let maxRollNum = 0;
-    studentsList.forEach((s) => {
-      const r = String(s.rollNo || s.roll_no || s.rollNumber || "").trim();
-      if (/^\d+$/.test(r)) {
-        const n = parseInt(r, 10);
-        if (n > maxRollNum) maxRollNum = n;
+    let availableClasses = classesList;
+    if (availableClasses.length === 0) {
+      try {
+        const refreshed = await refetchClasses();
+        const refreshedList = refreshed?.data ?? refreshed;
+        if (Array.isArray(refreshedList) && refreshedList.length > 0) {
+          availableClasses = refreshedList;
+        }
+      } catch {
+        // Keep empty list and show inline create-class prompt
       }
-    });
+    }
+
+    const defaultClassId = availableClasses.length > 0 ? String(availableClasses[0].id) : "";
+    const defaultFee =
+      availableClasses.length > 0
+        ? availableClasses[0].monthlyFee || availableClasses[0].monthly_fee || 3500
+        : 3500;
+
+    // Find highest numeric roll number from local students list in the selected class
+    let maxRollNum = 0;
+    studentsList
+      .filter((s) => !defaultClassId || String(s.classId || s.class_id || "") === defaultClassId)
+      .forEach((s) => {
+        const r = String(s.rollNo || s.roll_no || s.rollNumber || "").trim();
+        if (/^\d+$/.test(r)) {
+          const n = parseInt(r, 10);
+          if (n > maxRollNum) maxRollNum = n;
+        }
+      });
     const fallbackNextRoll = maxRollNum > 0 ? String(maxRollNum + 1) : "1";
 
     setEditingStudent(null);
@@ -235,17 +313,19 @@ export default function StudentsPage() {
     setPlanLimitError("");
     setIsFormModalOpen(true);
 
-    // Fetch official next available roll number from backend
-    try {
-      const res = await studentService.getNextRollNo();
-      if (res?.data?.nextRollNo) {
-        setFormData((prev) => ({
-          ...prev,
-          rollNo: prev.rollNo === fallbackNextRoll ? res.data.nextRollNo : prev.rollNo,
-        }));
+    // Fetch official next available roll number from backend for the selected class
+    if (defaultClassId) {
+      try {
+        const res = await studentService.getNextRollNo(defaultClassId);
+        if (res?.data?.nextRollNo) {
+          setFormData((prev) => ({
+            ...prev,
+            rollNo: prev.rollNo === fallbackNextRoll ? res.data.nextRollNo : prev.rollNo,
+          }));
+        }
+      } catch {
+        // Fallback roll number already in place
       }
-    } catch {
-      // Fallback roll number already in place
     }
   };
 
@@ -673,7 +753,10 @@ export default function StudentsPage() {
             <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800 shrink-0">
               <button
                 type="button"
-                onClick={() => setViewMode("table")}
+                onClick={() => {
+                  setViewMode("table");
+                  setCurrentPage(1);
+                }}
                 className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   viewMode === "table"
                     ? "bg-white text-primary-600 shadow-xs dark:bg-slate-700 dark:text-white"
@@ -686,7 +769,10 @@ export default function StudentsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode("card")}
+                onClick={() => {
+                  setViewMode("card");
+                  setCurrentPage(1);
+                }}
                 className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   viewMode === "card"
                     ? "bg-white text-primary-600 shadow-xs dark:bg-slate-700 dark:text-white"
@@ -917,129 +1003,165 @@ export default function StudentsPage() {
             </Table>
           </div>
         </Card>
-      ) : (
+      ) : (() => {
         /* 3B. CARD / GRID VIEW */
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
-          {studentsList.map((student) => {
-            const roll = student.rollNo || student.roll_no || student.rollNumber || "N/A";
-            const fatherName = student.fatherName || student.father_name || "";
-            const className = student.className || student.class_name || "Class Batch";
-            const monthlyFee = student.monthlyFee ?? student.monthly_fee ?? 0;
-            const attRate = student.attendanceRate !== undefined
-              ? Math.round(student.attendanceRate)
-              : student.attendance_percentage !== undefined
-              ? Math.round(student.attendance_percentage)
-              : 100;
-            const feeStatus = (student.feeStatus || student.current_month_fee_status || "pending").toLowerCase();
+        const renderStudentCard = (student) => {
+          const roll = student.rollNo || student.roll_no || student.rollNumber || "N/A";
+          const fatherName = student.fatherName || student.father_name || "";
+          const className = student.className || student.class_name || "No class";
+          const monthlyFee = student.monthlyFee ?? student.monthly_fee ?? 0;
+          const attRate = student.attendanceRate !== undefined
+            ? Math.round(student.attendanceRate)
+            : student.attendance_percentage !== undefined
+            ? Math.round(student.attendance_percentage)
+            : 100;
+          const feeStatus = (student.feeStatus || student.current_month_fee_status || "pending").toLowerCase();
 
-            return (
-              <Card key={student.id} hoverLift={true} className="flex flex-col justify-between">
-                <div className="space-y-4">
-                  {/* Card Header: Avatar & Status */}
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center space-x-3">
-                      <Avatar
-                        src={resolveStudentPhotoUrl(student.photoUrl || student.photo_url)}
-                        name={student.name}
-                        size="md"
-                      />
-                      <div>
-                        <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
-                          {student.name}
-                        </h3>
-                        <p className="text-[11px] text-slate-400">
-                          Roll #{roll} • {fatherName ? `S/O ${fatherName}` : "S/O N/A"}
-                        </p>
-                      </div>
+          return (
+            <Card key={student.id} hoverLift={true} className="flex flex-col justify-between">
+              <div className="space-y-4">
+                {/* Card Header: Avatar & Status */}
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center space-x-3">
+                    <Avatar
+                      src={resolveStudentPhotoUrl(student.photoUrl || student.photo_url)}
+                      name={student.name}
+                      size="md"
+                    />
+                    <div>
+                      <h3 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                        {student.name}
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Roll #{roll} • {fatherName ? `S/O ${fatherName}` : "S/O N/A"}
+                      </p>
                     </div>
-                    {!isTeacher && (
-                      <Badge
-                        variant={getFeeBadgeVariant(feeStatus)}
-                        className="capitalize text-[10px]"
+                  </div>
+                  {!isTeacher && (
+                    <Badge
+                      variant={getFeeBadgeVariant(feeStatus)}
+                      className="capitalize text-[10px]"
+                    >
+                      {feeStatus}
+                    </Badge>
+                  )}
+                </div>
+
+                {/* Class & Contact Info */}
+                <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Class:</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {className}
+                    </span>
+                  </div>
+                  {!isTeacher && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Monthly Fee:</span>
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                        Rs. {new Intl.NumberFormat("en-PK").format(monthlyFee)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Attendance:</span>
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                      {attRate}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card Actions */}
+              <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3 mt-4">
+                <div className="flex items-center space-x-1">
+                  {canManageStudents && (
+                    <>
+                      <button
+                        onClick={() => handleOpenEditModal(student)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                        title="Edit"
                       >
-                        {feeStatus}
-                      </Badge>
-                    )}
-                  </div>
-
-                  {/* Class & Contact Info */}
-                  <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Class:</span>
-                      <span className="font-medium text-slate-800 dark:text-slate-200">
-                        {className}
-                      </span>
-                    </div>
-                    {!isTeacher && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-400">Monthly Fee:</span>
-                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                          Rs. {new Intl.NumberFormat("en-PK").format(monthlyFee)}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Attendance:</span>
-                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                        {attRate}%
-                      </span>
-                    </div>
-                  </div>
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => setDeletingStudent(student)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                        title="Delete"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
 
-                {/* Card Actions */}
-                <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3 mt-4">
-                  <div className="flex items-center space-x-1">
-                    {canManageStudents && (
-                      <>
-                        <button
-                          onClick={() => handleOpenEditModal(student)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
-                          title="Edit"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => setDeletingStudent(student)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
-                          title="Delete"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </>
-                    )}
-                  </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedStudentId(student.id)}
+                  className="text-xs h-8"
+                >
+                  View profile
+                </Button>
+              </div>
+            </Card>
+          );
+        };
 
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSelectedStudentId(student.id)}
-                    className="text-xs h-8"
-                  >
-                    View profile
-                  </Button>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+        if (isGroupedCardView) {
+          return (
+            <div className="space-y-8">
+              {groupedStudentSections.map((section) => (
+                <section key={section.key} className="space-y-3.5">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
+                    <h2 className="font-heading text-sm font-bold text-slate-900 dark:text-white">
+                      {section.className}
+                      <span className="ml-2 font-sans text-xs font-medium text-slate-500 dark:text-slate-400">
+                        · {section.students.length}{" "}
+                        {section.students.length === 1 ? "student" : "students"}
+                      </span>
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                    {section.students.map(renderStudentCard)}
+                  </div>
+                </section>
+              ))}
+            </div>
+          );
+        }
+
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+            {studentsList.map(renderStudentCard)}
+          </div>
+        );
+      })()}
 
       {/* 4. PAGINATION FOOTER */}
       {totalPages > 1 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 text-xs text-slate-500 dark:text-slate-400">
-          <div>
-            Showing{" "}
-            <span className="font-bold text-slate-800 dark:text-slate-200">
-              {(currentPage - 1) * PAGE_SIZE + 1}
-            </span>{" "}
-            to{" "}
-            <span className="font-bold text-slate-800 dark:text-slate-200">
-              {Math.min(currentPage * PAGE_SIZE, totalCount)}
-            </span>{" "}
-            of{" "}
-            <span className="font-bold text-slate-800 dark:text-slate-200">{totalCount}</span>{" "}
-            students
+          <div className="space-y-1 text-center sm:text-left">
+            <div>
+              Showing{" "}
+              <span className="font-bold text-slate-800 dark:text-slate-200">
+                {(currentPage - 1) * activePageSize + 1}
+              </span>{" "}
+              to{" "}
+              <span className="font-bold text-slate-800 dark:text-slate-200">
+                {Math.min(currentPage * activePageSize, totalCount)}
+              </span>{" "}
+              of{" "}
+              <span className="font-bold text-slate-800 dark:text-slate-200">{totalCount}</span>{" "}
+              students
+            </div>
+            {isGroupedCardView && totalCount > 100 && (
+              <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                {currentPage === 1
+                  ? "Showing the first 100 students, use search or pick a class to narrow down."
+                  : "Showing up to 100 students per page, use search or pick a class to narrow down."}
+              </p>
+            )}
           </div>
 
           <div className="flex items-center space-x-1.5">
@@ -1136,22 +1258,83 @@ export default function StudentsPage() {
               onChange={(e) => setFormData({ ...formData, rollNo: e.target.value })}
               error={formErrors.rollNo}
             />
-            <Select
-              id="classSelect"
-              label="Assigned Class Batch"
-              value={formData.classId}
-              onChange={(e) => {
-                const cId = e.target.value;
-                const found = classesList.find((c) => String(c.id) === cId);
-                setFormData({
-                  ...formData,
-                  classId: cId,
-                  monthlyFee: found ? found.monthlyFee || formData.monthlyFee : formData.monthlyFee,
-                });
-              }}
-              options={classesList.map((c) => ({ value: String(c.id), label: `${c.name} (PKR ${c.monthlyFee})` }))}
-              error={formErrors.classId}
-            />
+            <div className="space-y-1.5">
+              <Select
+                id="classSelect"
+                label="Assigned Class Batch"
+                value={formData.classId}
+                onChange={async (e) => {
+                  const cId = e.target.value;
+                  const found = classesList.find((c) => String(c.id) === cId);
+                  setFormData((prev) => ({
+                    ...prev,
+                    classId: cId,
+                    monthlyFee: found
+                      ? found.monthlyFee ?? found.monthly_fee ?? prev.monthlyFee
+                      : prev.monthlyFee,
+                  }));
+                  if (!editingStudent && cId) {
+                    try {
+                      const res = await studentService.getNextRollNo(cId);
+                      if (res?.data?.nextRollNo) {
+                        setFormData((prev) =>
+                          prev.classId === cId ? { ...prev, rollNo: res.data.nextRollNo } : prev
+                        );
+                      }
+                    } catch {
+                      // Ignore roll fetch error
+                    }
+                  }
+                }}
+                options={
+                  classesLoading && classesList.length === 0
+                    ? [{ value: "", label: "Loading classes..." }]
+                    : classesList.length === 0
+                    ? [
+                        {
+                          value: "",
+                          label: classesError
+                            ? "Failed to load classes"
+                            : "No classes created yet",
+                        },
+                      ]
+                    : [
+                        { value: "", label: "Select class batch..." },
+                        ...classesList.map((c) => ({
+                          value: String(c.id),
+                          label: `${c.name}${c.section ? ` (${c.section})` : ""} - PKR ${c.monthlyFee ?? c.monthly_fee ?? 0}`,
+                        })),
+                      ]
+                }
+                error={formErrors.classId}
+              />
+              {!classesLoading && classesList.length === 0 && (
+                <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center justify-between gap-2">
+                  <span>
+                    {classesError
+                      ? "Could not load classes."
+                      : "No classes found for this academy."}
+                  </span>
+                  {classesError ? (
+                    <button
+                      type="button"
+                      onClick={() => refetchClasses()}
+                      className="font-semibold underline hover:text-amber-700 dark:hover:text-amber-300 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  ) : (
+                    <Link
+                      href="/classes"
+                      onClick={() => setIsFormModalOpen(false)}
+                      className="font-semibold underline hover:text-amber-700 dark:hover:text-amber-300 shrink-0"
+                    >
+                      Create Class →
+                    </Link>
+                  )}
+                </p>
+              )}
+            </div>
           </div>
 
           {/* DOB & Gender */}

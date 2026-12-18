@@ -519,27 +519,22 @@ export async function createStudent(academyId, data, currentUserId = null) {
         ? data.monthlyFee
         : cls.monthly_fee;
 
-    // 3. Determine or Auto-Generate Roll Number
+    // 3. Determine or Auto-Generate Roll Number (per class, starting from 1)
     let rollNo = data.rollNo ? String(data.rollNo).trim() : "";
     if (!rollNo) {
-      const [maxRows] = await conn.query(
-        `SELECT MAX(CAST(roll_no AS UNSIGNED)) AS max_roll 
-         FROM students 
-         WHERE academy_id = :academyId AND roll_no REGEXP '^[0-9]+$' AND deleted_at IS NULL`,
-        { academyId }
-      );
-      const maxRoll = maxRows[0]?.max_roll;
-      rollNo = (maxRoll !== null && maxRoll !== undefined && maxRoll > 0) ? String(maxRoll + 1) : "1";
+      rollNo = await computeNextRollNo(conn, academyId, data.classId);
     }
 
-    // Check roll number uniqueness across the academy
+    // Check roll number uniqueness within the same class
     const [existingRoll] = await conn.query(
-      `SELECT id, name FROM students WHERE academy_id = :academyId AND roll_no = :rollNo AND deleted_at IS NULL LIMIT 1`,
-      { academyId, rollNo }
+      `SELECT id, name FROM students
+       WHERE academy_id = :academyId AND class_id = :classId AND roll_no = :rollNo AND deleted_at IS NULL
+       LIMIT 1`,
+      { academyId, classId: data.classId, rollNo }
     );
     if (existingRoll && existingRoll.length > 0) {
-      throw ApiError.conflict(`Roll number '${rollNo}' is already assigned to student '${existingRoll[0].name}'.`, [
-        { field: "rollNo", message: `Roll number '${rollNo}' is already assigned to ${existingRoll[0].name}. Please use the next roll number.` },
+      throw ApiError.conflict(`Roll number '${rollNo}' is already assigned in this class to student '${existingRoll[0].name}'.`, [
+        { field: "rollNo", message: `Roll number '${rollNo}' is already assigned in this class to ${existingRoll[0].name}. Please use the next roll number.` },
       ]);
     }
 
@@ -660,16 +655,19 @@ export async function updateStudent(academyId, studentId, data, currentUserId = 
       }
     }
 
-    // 3. If roll number changed, verify uniqueness
-    if (data.rollNo && String(data.rollNo).trim() !== currentStudent.roll_no) {
-      const targetRoll = String(data.rollNo).trim();
+    // 3. If roll number or class changed, verify uniqueness within the target class
+    const targetClassId = data.classId ? Number(data.classId) : Number(currentStudent.class_id);
+    const targetRoll = data.rollNo !== undefined ? String(data.rollNo).trim() : currentStudent.roll_no;
+    if (targetRoll !== currentStudent.roll_no || targetClassId !== Number(currentStudent.class_id)) {
       const [duplicate] = await conn.query(
-        `SELECT id, name FROM students WHERE academy_id = :academyId AND roll_no = :rollNo AND id != :studentId AND deleted_at IS NULL LIMIT 1`,
-        { academyId, rollNo: targetRoll, studentId }
+        `SELECT id, name FROM students
+         WHERE academy_id = :academyId AND class_id = :targetClassId AND roll_no = :rollNo AND id != :studentId AND deleted_at IS NULL
+         LIMIT 1`,
+        { academyId, targetClassId, rollNo: targetRoll, studentId }
       );
       if (duplicate && duplicate.length > 0) {
-        throw ApiError.conflict(`Roll number '${targetRoll}' is already assigned to student '${duplicate[0].name}'.`, [
-          { field: "rollNo", message: `Roll number '${targetRoll}' is already assigned to ${duplicate[0].name}.` },
+        throw ApiError.conflict(`Roll number '${targetRoll}' is already assigned in this class to student '${duplicate[0].name}'.`, [
+          { field: "rollNo", message: `Roll number '${targetRoll}' is already assigned in this class to ${duplicate[0].name}.` },
         ]);
       }
     }
@@ -843,15 +841,10 @@ export async function bulkImportStudents(academyId, csvBuffer, currentUserId = n
 
       const parentPhone = rawParentPhone ? normalizePakistaniPhone(rawParentPhone) : "03000000000";
 
-      // Roll Number
+      // Roll Number (per class, starting from 1)
       let rollNo = rawRoll;
       if (!rollNo) {
-        const [maxRows] = await conn.query(
-          `SELECT MAX(CAST(roll_no AS UNSIGNED)) AS max_roll FROM students WHERE academy_id = :academyId AND roll_no REGEXP '^[0-9]+$'`,
-          { academyId }
-        );
-        const maxRoll = maxRows[0]?.max_roll;
-        rollNo = maxRoll ? String(maxRoll + 1) : "1001";
+        rollNo = await computeNextRollNo(conn, academyId, matchedClass.id);
       }
 
       const monthlyFee = !isNaN(rawFee) && rawFee > 0 ? rawFee : matchedClass.monthly_fee;
@@ -1110,15 +1103,31 @@ export async function promoteClass(academyId, currentClassId, targetClassId, cur
 // ============================================================================
 // 11. GET NEXT AVAILABLE ROLL NUMBER
 // ============================================================================
-export async function getNextRollNo(academyId) {
-  const rows = await query(
-    `SELECT MAX(CAST(roll_no AS UNSIGNED)) AS max_roll 
-     FROM students 
-     WHERE academy_id = :academyId AND roll_no REGEXP '^[0-9]+$' AND deleted_at IS NULL`,
-    { academyId }
-  );
+async function computeNextRollNo(connOrNull, academyId, classId = null) {
+  const params = { academyId };
+  let classFilter = "";
+  if (classId) {
+    classFilter = " AND class_id = :classId";
+    params.classId = Number(classId);
+  }
+  const sql = `SELECT MAX(CAST(roll_no AS UNSIGNED)) AS max_roll
+               FROM students
+               WHERE academy_id = :academyId${classFilter} AND roll_no REGEXP '^[0-9]+$' AND deleted_at IS NULL`;
+
+  let rows;
+  if (connOrNull) {
+    const [resRows] = await connOrNull.query(sql, params);
+    rows = resRows;
+  } else {
+    rows = await query(sql, params);
+  }
+
   const maxRoll = rows[0]?.max_roll;
-  const nextRollNo = (maxRoll !== null && maxRoll !== undefined && maxRoll > 0) ? String(maxRoll + 1) : "1";
+  return maxRoll !== null && maxRoll !== undefined && maxRoll > 0 ? String(maxRoll + 1) : "1";
+}
+
+export async function getNextRollNo(academyId, classId = null) {
+  const nextRollNo = await computeNextRollNo(null, academyId, classId);
   return { nextRollNo };
 }
 

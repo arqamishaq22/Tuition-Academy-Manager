@@ -232,7 +232,7 @@ CREATE TABLE students (
   deleted_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_students_academy_roll (academy_id, roll_no),
+  UNIQUE KEY uq_students_academy_class_roll (academy_id, class_id, roll_no),
   INDEX idx_students_academy_id (academy_id),
   INDEX idx_students_class_id (class_id),
   INDEX idx_students_roll_no (roll_no),

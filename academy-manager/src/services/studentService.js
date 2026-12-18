@@ -3,7 +3,8 @@ import { api } from "@/lib/api";
 export const studentService = {
   getStudents: (params = {}) => api.get("/students", { params }),
   getStudentById: (id) => api.get(`/students/${id}`),
-  getNextRollNo: () => api.get("/students/next-roll-no"),
+  getNextRollNo: (classId) =>
+    api.get("/students/next-roll-no", { params: classId ? { classId } : undefined }),
   createStudent: (data) => api.post("/students", data),
   updateStudent: (id, data) => api.put(`/students/${id}`, data),
   deleteStudent: (id) => api.delete(`/students/${id}`),

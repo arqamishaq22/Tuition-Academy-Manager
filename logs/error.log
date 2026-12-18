@@ -10,3 +10,9 @@
 [2026-12-07T12:50:01.013Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
 [2026-12-07T12:50:01.319Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
 [2026-12-07T12:50:02.036Z] [ERROR] POST /api/v1/chat - The AI assistant is temporarily busy due to rate limits. Please wait a few seconds and try again.
+[2026-12-08T11:56:09.422Z] [ERROR] POST /api/v1/auth/login - Invalid email or password.
+[2026-12-08T12:45:41.792Z] [ERROR] GET /api/v1/dashboard/overview - Access token has expired. Please refresh your session.
+[2026-12-08T12:45:41.845Z] [ERROR] GET /api/v1/dashboard/attendance-weekly - Access token has expired. Please refresh your session.
+[2026-12-08T12:45:41.862Z] [ERROR] GET /api/v1/dashboard/recent-activity?limit=10 - Access token has expired. Please refresh your session.
+[2026-12-08T12:45:41.892Z] [ERROR] GET /api/v1/dashboard/top-classes - Access token has expired. Please refresh your session.
+[2026-12-08T13:19:26.192Z] [ERROR] GET /api/v1/chat/conversations?page=1&limit=25 - Access token has expired. Please refresh your session.

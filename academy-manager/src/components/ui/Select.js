@@ -42,6 +42,7 @@ export function Select({
           disabled={disabled}
           className={cn(
             "w-full min-h-[44px] appearance-none rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 pr-10 text-sm text-slate-900 shadow-xs transition-colors cursor-pointer",
+            "[&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-[#131A2E] dark:[&>option]:text-slate-100",
             "focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20",
             "disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed",
             "dark:border-slate-800 dark:bg-[#131A2E] dark:text-slate-100 dark:disabled:bg-slate-900",

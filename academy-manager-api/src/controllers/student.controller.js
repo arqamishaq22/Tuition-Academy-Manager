@@ -124,7 +124,11 @@ export const promoteClass = asyncHandler(async (req, res) => {
 });
 
 export const getNextRollNo = asyncHandler(async (req, res) => {
-  const result = await studentService.getNextRollNo(req.user.academyId);
+  const classId = req.query.classId ? parseInt(req.query.classId, 10) : null;
+  const result = await studentService.getNextRollNo(
+    req.user.academyId,
+    Number.isFinite(classId) && classId > 0 ? classId : null
+  );
   return sendSuccess(res, result);
 });
 
